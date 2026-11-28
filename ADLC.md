@@ -69,7 +69,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 | `tests/qa.sh`（core + gui） | 触及 GUI/菜单/动画/电量/热压/持久化/状态栏行为，以及每次发版前 | 同上 + 真启动实例；需活跃 WindowServer，全局单份 | 退出码 0 且无涉改动的 `NOTE` |
 | `tests/qa.sh --launcher` | 改 `awake` 启动器时；**仅 Master 本人手动执行**（§1），Agent 只读其日志 | 单例守卫、`build` 原子替换 | Master 交付的日志，退出码 0 |
 | 人工菜单走查 | 改 `NSMenu` 排布/文案 | 真实菜单 | 人记录的前后 diff |
-| `.githooks/pre-push` | 每次 push，自动 | 本次推送的 ref 更新：推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 必须在同一次推送，或已在推送目标（`$2`，即解析 `pushurl` 后的地址）且未被同一次推送删除，解引用后等于推送的 `main` SHA；对象读取一律 `--no-replace-objects` | 夹具里真 `git push`：未改 VERSION 绿 · 漏 tag 红 · tag 同 SHA 绿 · tag 指旧提交红 · tag 已在远端绿 · 同推删 tag 红 · tag 只在 `url` 不在 `pushurl` 红 · tag 只在 `pushurl` 绿 · `git replace` 伪造 VERSION 红 |
+| `.githooks/pre-push` | 每次 push，自动 | 本次推送的 ref 更新：推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 必须在同一次推送，或已在真实推送目标且未被同一次推送删除，解引用后等于推送的 `main` SHA（实现细节见钩子文件头） | 夹具里真 `git push`：未改 VERSION 绿 · 漏 tag 红 · tag 同 SHA 绿 · tag 指旧提交红 · tag 已在远端绿 · 同推删 tag 红 · tag 只在拉取地址不在推送目标红 · tag 只在推送目标绿 · 本地对象替换伪造 VERSION 红 |
 | GitHub Actions `ci.yml` | 手动 `workflow_dispatch`（自动触发已关，省 macOS 配额） | core 必过，gui 尽力 | 不作本地门禁的替代 |
 
 **钩子激活（每个 clone 一次，Master 批准后在主仓执行）：** `git config core.hooksPath .githooks`。`--no-verify` 是 Master 显式越权，不是常规路径。
