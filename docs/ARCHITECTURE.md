@@ -1486,11 +1486,10 @@ verification are [`ADLC.md`](../ADLC.md) § 5; this section keeps the mechanism 
 
 **Five surfaces, two enforcers.** `tests/qa.sh` §2 checks the four in-repo surfaces (`VERSION`,
 `--help`, the `CHANGELOG.md` heading, the cover's `{{VERSION}}` template). It cannot check the tag: it
-runs before the tag exists. `.githooks/pre-push` checks the fifth at the only point the tag can be
-judged — a push to `main` that changes `VERSION` is refused unless `v<VERSION>` goes in the same push
-(or is already on the remote) on the same commit. Without it, a tag that never left the machine tells
-every installed copy the old version is current, silently, with the local repo looking fully released
-(v1.19.1's tag was cut and not pushed).
+runs before the tag exists. The fifth is judged by `.githooks/pre-push` at push time, the only point the
+tag can be judged; its predicate and evidence are [`ADLC.md`](../ADLC.md) § 4–5. Without it, a tag that
+never left the machine tells every installed copy the old version is current, silently, with the local
+repo looking fully released (v1.19.1's tag was cut and not pushed).
 
 **The tag gates the prompt; the branch carries the code.** A behavioral change committed *after* its
 release tag is an undeliverable fix (`UpdateChecker` sees equal versions and offers nothing), resolved
@@ -1522,7 +1521,7 @@ and record them. Run it, and any hand-started instance, with an isolated `CO_AWA
 
 **`tests/qa.sh --launcher` is not in the default release run.** Its cleanup stops instances by name
 (`pkill CoAwake`), which conflicts with only killing PIDs you started, and it would take down the
-developer's own resident instance; when it may run is `ADLC.md` § 4. Switching its cleanup to owned
+developer's own resident instance; who may run it is `ADLC.md` § 1. Switching its cleanup to owned
 PIDs is separate work.
 
 Don't record the cover's published state in docs — fetch it. A `curl` of the live badge settles it in one command; the flow, including the two
