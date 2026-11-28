@@ -4,7 +4,9 @@ Shared guidance for Claude Code and coding agents working in this repository.
 `AGENTS.md` 与 `CLAUDE.md` 互为符号链接，保持单一正本。
 给模型读的规矩在这里；给人读的文档在 `README.md` 与 `docs/`。
 
+> **生命周期（拍板、审校、门禁、发版与交付）唯一入口：[`ADLC.md`](ADLC.md)，开工前读完。**
 > 业务概览与用户交互见 `README.md`；架构正本见 `docs/ARCHITECTURE.md`（§0 路由、§4 遥测源、§8 启动与生命周期）；排期认 `docs/ROADMAP.md`。
+> 单人仓：主工作区可直接改；并发会话或审校隔离时用旁置 worktree `../co-awake-wt-<slug>`（规则见 `ADLC.md` §2）。
 
 ---
 
@@ -24,8 +26,7 @@ Shared guidance for Claude Code and coding agents working in this repository.
 7. 🔴 **状态持久化单写者模型**：`state.json` 只能由 `persistState()` 统一驱动，禁止在局部 observer 或高频采样循环中自行写盘。
 8. 🔴 **动词 CLI 与单一输出契约**：首参只放动词（`start`·`status`·`snapshot`·`presets`·`build`）；输出只有一份 Schema，字段自带物理单位，缺读数一律缺键（不补 0 或 null）；严禁新增兼容别名或双前缀回退。
 9. 🔴 **脚本兼容性**：启动器与周边脚本必须严格保证 `/bin/bash` 3.2 与 macOS 原生 `/bin/zsh` 兼容性。
-10. 🔴 **本地安装升级 SOP（Release-First via GitHub）**：严禁从开发工作区直接拷贝文件或越过 Git 覆盖 `~/.local/share/co-awake`；升级本机常驻安装必须先按 `docs/ARCHITECTURE.md` §13 完成版本发布并推送至 GitHub（`main` + `vX.Y.Z` tag），再通过标准 GitHub 安装升级流（`curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login`）从 `origin` 拉取更新。
-    - **常驻进程重启与验真陷阱**：`awake --help` 仅读取磁盘 `VERSION`，**绝不能证明内存中的常驻进程已换新**！若旧常驻实例曾由 CLI detached 模式（或应用内自重启）拉起而非 `launchd` 托管，`launchctl bootout/bootstrap` 不会终止该旧 PID，新拉起的 `CoAwake start` 会因单例互斥输出 `{"action":"unchanged"}` 立即退出，导致旧版本继续驻留内存。升级前后必须通过 `awake status` 记录旧 PID 与无限期 Keep Awake 状态；升级后必须核查 `launchctl print gui/$(id -u)/com.binle.coawake`（确认 `state = running` 且 `pid` 为新进程、`ps -p <pid> -o lstart` 为当前时间），若仍为旧 detached PID 则显式 `kill <old_pid>` 后执行 `launchctl kickstart gui/$(id -u)/com.binle.coawake`，并在原先开启无限期 Keep Awake 时补发 `awake --keep-awake on` 恢复状态。
+10. 🔴 **本机安装只经 GitHub 升级（Release-First）**：严禁从开发工作区拷贝文件或越过 Git 覆盖 `~/.local/share/co-awake`；先发版并推送 `main` + `vX.Y.Z`，再走 `install.sh --login` 并验活 PID（`awake --help` 证明不了常驻进程已换新）。步骤见 `ADLC.md` §5。
 
 ---
 
@@ -55,9 +56,9 @@ Shared guidance for Claude Code and coding agents working in this repository.
 swiftc -O -strict-concurrency=complete CoAwake.swift -o tmp/coaware-check  # 快速编译检查
 
 # 自动化测试门禁
-tests/qa.sh --core               # 核心门禁（CI 友好，不依赖 WindowServer，秒级）
-tests/qa.sh                      # 全量回归测试（需要活跃 WindowServer / GUI 会话）
-tests/qa.sh --launcher           # 破坏性测试（需所有者明确授权，会 pkill 正在运行的实例）
+tests/qa.sh --core               # 核心门禁（不依赖 WindowServer）
+tests/qa.sh                      # core + gui（需活跃 WindowServer；全局只能一份在跑）
+tests/qa.sh --launcher           # 破坏性（会 pkill 常驻实例），需 Master 授权；何时跑哪档见 ADLC.md §4
 
 # 常用调试钩子（无侵入可观测性，参数全集见 docs/ARCHITECTURE.md §11.3）
 CO_AWAKE_EXIT_AFTER=5 ./tmp/coaware-check --load-source memory           # 运行 5s 自行退出
@@ -68,8 +69,7 @@ CO_AWAKE_LOG_ASSERTIONS=1 ./tmp/coaware-check 2>&1 | grep ASSERTIONS     # 嗅�
 
 ---
 
-## 文档分工与生命周期
+## 文档分工
 
-- **路由正本**：全文档唯一正本路由在 `docs/ARCHITECTURE.md` §0。未决候选议题认 `docs/ROADMAP.md`。
-- **现行态唯一性**：文档只记录现行态机制与 why，严禁保留已删除特性的历史墓碑；变更史留给 git 与 `CHANGELOG.md`。
-- **ADLC 闭环**：单项特性草案使用 `docs/PLAN-<topic>.md`，主体完成并蒸馏入 `docs/ARCHITECTURE.md` 后当场 `git rm` 删除。
+- **路由正本**：文档种类与路由唯一正本在 `docs/ARCHITECTURE.md` §0；未决候选议题认 `docs/ROADMAP.md`。
+- PLAN 准入与闭环、现行态写法、审校与发版：见 [`ADLC.md`](ADLC.md)。

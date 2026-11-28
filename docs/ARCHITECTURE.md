@@ -8,7 +8,7 @@
 
 ## 0. Document Routing & ADLC Taxonomy (Canonical Ground Truth)
 
-All repository documentation lives in `docs/`. The repository root holds only `README.md` (entry point: what it is, install, and routing to `docs/RUNBOOK-user-manual.md` for usage and here for design) and `CLAUDE.md` / `AGENTS.md` (agent instructions).
+All repository documentation lives in `docs/`. The repository root holds only `README.md` (entry point: what it is, install, and routing to `docs/RUNBOOK-user-manual.md` for usage and here for design), `CLAUDE.md` / `AGENTS.md` (agent instructions) and `ADLC.md` (the development lifecycle: decision rights, review, gates, release and delivery).
 
 **This document (`docs/ARCHITECTURE.md`) is the canonical routing umbrella and as-built architectural ground truth.** Detailed subsystem designs and invariants reside here rather than in `CLAUDE.md`.
 
@@ -1480,44 +1480,31 @@ The release version is single-sourced in the root `VERSION` file. `AppInfo.versi
 process startup, and `.agents/skills/publish-cover/scripts/build-cover-dist.sh` injects `VERSION` into
 `docs/media/cover.html` (`{{VERSION}}`) when building the Cloudflare Pages bundle — so neither
 `CoAwake.swift`, `README.md`, `docs/ARCHITECTURE.md`, nor `docs/media/cover.html` duplicates the version
-string. Cutting a release touches only `VERSION`, the `CHANGELOG.md` release heading, and the git tag
-`UpdateChecker` reads. `tests/qa.sh` §2 enforces `VERSION` + `CHANGELOG.md` + `--help`; the tag is
-deliberately unchecked (qa.sh runs before it exists), so **pushing the commit and tag is the last manual
-step**. One rule with no other home: **the tag gates the prompt; the branch carries the code** — a
-behavioral change committed *after* its release tag is an undeliverable fix (`UpdateChecker` sees equal
-versions and offers nothing), resolved only by the next bump. Never re-cut a published tag.
+string. A release touches only `VERSION`, the `CHANGELOG.md` release heading, and the git tag
+`UpdateChecker` reads. The release procedure, the delivered-state check and the local-upgrade
+verification are [`ADLC.md`](../ADLC.md) § 5; this section keeps the mechanism they rest on.
 
-**Cutting a release, in this order.** Steps 2, 3 and 6 look skippable and are not — each fails
-silently, and nothing upstream catches it:
+**Five surfaces, two enforcers.** `tests/qa.sh` §2 checks the four in-repo surfaces (`VERSION`,
+`--help`, the `CHANGELOG.md` heading, the cover's `{{VERSION}}` template). It cannot check the tag: it
+runs before the tag exists. `.githooks/pre-push` checks the fifth at the only point the tag can be
+judged — a push to `main` that changes `VERSION` is refused unless `v<VERSION>` goes in the same push
+(or is already on the remote) on the same commit. Without it, a tag that never left the machine tells
+every installed copy the old version is current, silently, with the local repo looking fully released
+(v1.19.1's tag was cut and not pushed).
 
-1. Bump `VERSION`; move `CHANGELOG.md`'s `[Unreleased]` items into a dated `## [X.Y.Z]` section.
-   MAJOR/MINOR/PATCH follow the public-API definition at the top of `CHANGELOG.md` (CLI flags, env
-   vars, preset keywords + `presets.json` schema, observable behavior).
-2. If the release changes user-visible behavior shown on `docs/media/cover.html`, update its prose/demos,
-   then redeploy (the `publish-cover` skill; `build-cover-dist.sh` automatically stamps `VERSION` into
-   the `{{VERSION}}` placeholders).
-3. **Re-run `tests/qa.sh --core`** — §2 verifies `VERSION`, `--help`, `CHANGELOG.md`, and the cover template.
-4. Tag `vX.Y.Z` — the fifth surface, and the only unchecked one.
-5. Push the commit **and** the tag: `git push origin main vX.Y.Z`.
-6. **Confirm it shipped with the command the app itself polls:**
-   ```bash
-   git ls-remote --tags origin 'v*' | sed 's|.*refs/tags/||; s|\^{}||' | sort -uV | tail -3
-   ```
-   A tag that never left your machine tells every installed copy the old version is current, silently,
-   with the local repo looking fully released. Sort `-V`, never plain `sort`: lexically `v1.9.1` beats
-   `v1.19.2`, which stopped being hypothetical at `v1.10.0`.
-7. **When upgrading the local resident install (`install.sh --login`), verify the live PID — never trust `awake --help` alone:**
-   `awake --help` runs a transient process that reads `VERSION` from disk, so it prints the new version even if the resident menu-bar process in memory is still the old build. If the existing resident instance was started detached (via CLI `awake` or in-app restart) rather than supervised by `launchd`, `launchctl bootout` will not stop it, and `launchctl bootstrap` will run `CoAwake start` which sees the old PID, emits `{"action":"unchanged"}` to `~/Library/Logs/co-awake.log`, and exits — leaving the old binary running. Always compare `awake status` PID + `ps -p <pid> -o lstart` and `launchctl print gui/$(id -u)/com.binle.coawake` (`state = running`); if an old detached PID survived, terminate that exact PID, `launchctl kickstart gui/$(id -u)/com.binle.coawake`, and re-arm indefinite Keep Awake (`awake --keep-awake on`) if it was previously active.
+**The tag gates the prompt; the branch carries the code.** A behavioral change committed *after* its
+release tag is an undeliverable fix (`UpdateChecker` sees equal versions and offers nothing), resolved
+only by the next bump.
 
-Ship when `tests/qa.sh` says ALL PASS, and **no NOTE covers what
-this release changed** — a NOTE is an unanswered case, not an accepted one, and neighbouring cases
-passing is not cover for it. Before signing off, check for a leaked keep-awake child by its `-w <pid>`
-signature, never by name (your own instance holds one legitimately), with `pgrep -fl caffeinate | grep -- "-w <pid>"`:
+**Why `awake --help` cannot prove an upgrade.** It runs a transient process that reads `VERSION` from
+disk. The resident process is only replaced if launchd owns it: an instance started detached (CLI
+`awake`, or the in-app restart) survives `launchctl bootout`, and the `CoAwake start` that `bootstrap`
+runs then sees it, replies `{"action":"unchanged"}` into `~/Library/Logs/co-awake.log` and exits —
+leaving the old build in memory.
 
-```bash
-pgrep -fl caffeinate 2>/dev/null | grep -- '-w ' | while read -r _ pid; do
-  ps -p "$pid" >/dev/null 2>&1 || echo "  LEAK: caffeinate -w $pid"; done
-```
+**Leaked keep-awake children are found by their `-w <pid>` signature, never by name**: the running
+instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
+directions.
 
 **The manual menu walk is a boundary, not a gap to paper over.** Without Accessibility (TCC) a shell
 cannot read an `NSMenu`, and no `LOG_*` hook carries the first row's title, submenu nesting, enabled
@@ -1535,8 +1522,8 @@ and record them. Run it, and any hand-started instance, with an isolated `CO_AWA
 
 **`tests/qa.sh --launcher` is not in the default release run.** Its cleanup stops instances by name
 (`pkill CoAwake`), which conflicts with only killing PIDs you started, and it would take down the
-developer's own resident instance. Run it only with explicit owner approval, after stopping your own
-instance; switching its cleanup to owned PIDs is separate work.
+developer's own resident instance; when it may run is `ADLC.md` § 4. Switching its cleanup to owned
+PIDs is separate work.
 
 Don't record the cover's published state in docs — fetch it. A `curl` of the live badge settles it in one command; the flow, including the two
 checks that read as a failed deploy and aren't, is the `publish-cover` skill's.

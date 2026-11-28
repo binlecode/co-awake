@@ -18,4 +18,6 @@ Ordered by ROI, highest first — value against cost, not just the priority band
 tracking: what is wrong, and where the design lives. Mechanism, schema, parameters and verification live
 in the design the row points to — never restated here.
 
-Nothing is open.
+| ID | Item | Pri | Blocked by |
+|---|---|---|---|
+| R30 | **`--core` is red on a fresh checkout.** With no repo binary `./CoAwake`, the launcher's retired-`CO_AWARENESS_*` refusal names only `CO_AWAKE_*`, not the replacement, so `tests/qa.sh` §2 "launcher refuses CO_AWAKE_DISPLAY" fails (CI core, new worktrees); green once `./awake build` has run. Fix the launcher message or the case. | P1 | — |
