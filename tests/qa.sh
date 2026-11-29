@@ -6,8 +6,9 @@
 #   core      §1 build (warning-clean) · §2 CLI parse + version · §2a `snapshot` · §2b `status` ·
 #             §2c `presets` · §2d pre-push hook fixtures (tests/test-pre-push-hook.sh). Never boots
 #             the GUI, so it is ALWAYS safe on any macOS (incl. a headless CI runner). This is the
-#             required gate — and it is deliberately THIN: every check here drives the real binary,
-#             and the real binary needs a status item for anything more.
+#             required gate — and it is deliberately THIN: §1–§2c drive the real compiled binary
+#             (which needs a status item for anything more), §2d drives the real hook through real
+#             `git push` into throwaway bare repos.
 #
 #   gui       §3 launch lifecycle · §3a Keep Awake battery conditions · §3b settings persistence ·
 #             §3c label slot geometry · §3d other sleep assertions · §3e machine sleep-hold state ·

@@ -65,7 +65,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 
 | 门禁 | 何时 | 判定对象 | 红/绿证据 |
 |---|---|---|---|
-| `tests/qa.sh --core` | 每个变更集；发版提交上再跑一次 | 工作树编出的二进制：零警告编译、CLI 解析、`snapshot`/`status`/`presets`、`VERSION`↔`--help`↔`CHANGELOG.md`↔cover 模板一致 | 退出码 0 = 全 PASS |
+| `tests/qa.sh --core` | 每个变更集；发版提交上再跑一次 | 工作树编出的真二进制：零警告编译、CLI 解析、`snapshot`/`status`/`presets`、`VERSION`↔`--help`↔`CHANGELOG.md`↔cover 模板一致；§2d 在临时裸仓真 `git push` 驱动 `.githooks/pre-push` | 退出码 0 = 全 PASS |
 | `tests/qa.sh`（core + gui） | 触及 GUI/菜单/动画/电量/热压/持久化/状态栏行为，以及每次发版前 | 同上 + 真启动实例；需活跃 WindowServer，全局单份 | 退出码 0 且无涉改动的 `NOTE` |
 | `tests/qa.sh --launcher` | 改 `awake` 启动器时；**仅 Master 本人手动执行**（§1），Agent 只读其日志 | 单例守卫、`build` 原子替换 | Master 交付的日志，退出码 0 |
 | 人工菜单走查 | 改 `NSMenu` 排布/文案 | 真实菜单 | 人记录的前后 diff |

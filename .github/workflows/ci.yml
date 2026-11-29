@@ -1,10 +1,11 @@
 # CI — runs the tiered QA harness (tests/qa.sh) on a real macOS runner.
 #
 # Coverage boundary (kept 1:1 with tests/qa.sh tiers and the README "Testing & CI" section):
-#   core  (REQUIRED)     §1 build warning-clean · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets`. No GUI —
+#   core  (REQUIRED)     §1 build warning-clean · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets` ·
+#                        §2d pre-push hook fixtures (real `git push` into temp bare repos). No GUI —
 #                        deterministic on any runner. Red = merge blocked. Deliberately thin: every
-#                        behavioral check drives the real binary, which needs a status item, so it
-#                        lives in the gui tier (see ADLC.md § 3).
+#                        other behavioral check drives the real binary, which needs a status item, so
+#                        it lives in the gui tier (see ADLC.md § 3).
 #   gui   (best-effort)  §3/§3a–§3i launch, Keep Awake, persistence, geometry, freeze, thermal ·
 #                        §5 reader readouts · §4 error paths. Boot NSApplication + NSStatusItem,
 #                        so they need a WindowServer session. Hosted runners are not guaranteed one,
