@@ -108,14 +108,25 @@ fi
 # a separate `kickstart -k` right after bootstrap would kill the instance bootstrap just started
 # and race its own teardown.
 old_pid="$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk '/^[[:space:]]*pid = / { print $3; exit }' || true)"
+# bootout fails harmlessly when nothing is registered, so its status is not the test; the poll is.
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-for _ in $(seq 1 30); do
+# Up to 10s: the job's own exit timeout is 5s, and a teardown that has not finished must stop the
+# install, never race it — bootstrapping beside a live old instance leaves the new job exiting
+# `unchanged` while the old binary keeps running.
+gone=0
+for _ in $(seq 1 100); do
   if ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 \
      && { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; }; then
+    gone=1
     break
   fi
   sleep 0.1
 done
+if [ "$gone" != 1 ]; then
+  echo "error: $LABEL is still registered or its process (PID ${old_pid:-none}) is still running after bootout;" >&2
+  echo "  nothing was bootstrapped. The plist at $PLIST is current; re-run once the old instance has exited." >&2
+  exit 1
+fi
 launchctl bootstrap "$DOMAIN" "$PLIST"
 
 echo "Installed login item: $LABEL"

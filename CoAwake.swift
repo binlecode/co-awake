@@ -267,6 +267,24 @@ private enum Restarter {
         return reportedPID(inLaunchctlList: text) == ProcessInfo.processInfo.processIdentifier
     }
 
+    // Whether launchd holds the login-item job at all (running or idle) — the one fact Start at Login
+    // shows, asked of the same authority `isLaunchAgentJob` asks, never inferred from the plist file.
+    static func isLaunchAgentLoaded() -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        process.arguments = ["print", "gui/\(getuid())/\(launchAgentLabel)"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            fputs("Start at Login: could not run launchctl: \(error)\n", stderr)
+            return false
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
+    }
+
     // Pure parse of `launchctl list <label>` output. nil when there is no PID line (job idle).
     static func reportedPID(inLaunchctlList text: String) -> Int32? {
         for line in text.split(whereSeparator: \.isNewline) where line.contains("\"PID\"") {
@@ -7653,9 +7671,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     private func isLoginItemEnabled() -> Bool {
-        let plistPath = NSString(string: "~/Library/LaunchAgents/\(Restarter.launchAgentLabel).plist")
-            .expandingTildeInPath
-        return FileManager.default.fileExists(atPath: plistPath)
+        Restarter.isLaunchAgentLoaded()
     }
 
     private func refreshStartAtLoginState() {
@@ -7691,13 +7707,31 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         refreshStartAtLoginState()
     }
 
+    // A failed login-item script is said out loud, with its own stderr: the menu state alone would
+    // read a failed install as "you just didn't click it". Read-then-wait is safe: the scripts write a
+    // few lines, far under the pipe buffer.
     private func runShellScript(_ path: String, arguments: [String] = []) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
         proc.arguments = [path] + arguments
         proc.standardOutput = FileHandle.nullDevice
-        proc.standardError = FileHandle.nullDevice
-        do { try proc.run(); proc.waitUntilExit() } catch { return }
+        let errPipe = Pipe()
+        proc.standardError = errPipe
+        do {
+            try proc.run()
+        } catch {
+            showRuntimeError("Couldn't run \((path as NSString).lastPathComponent): \(error.localizedDescription)")
+            return
+        }
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        proc.waitUntilExit()
+        guard proc.terminationStatus == 0 else {
+            let detail = (String(data: errData, encoding: .utf8) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            showRuntimeError("\((path as NSString).lastPathComponent) failed (exit \(proc.terminationStatus))."
+                + (detail.isEmpty ? "" : "\n\n\(detail)"))
+            return
+        }
     }
 
     // MARK: - Preset switching

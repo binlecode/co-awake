@@ -64,7 +64,14 @@ compile_if_stale() {
     return 0
   fi
   if swiftc -O -strict-concurrency=complete "$swift_src" -o "$swift_bin.new" >/dev/null 2>&1; then
-    codesign -fs - -i com.binle.coawake "$swift_bin.new" >/dev/null 2>&1 || true
+    # The signing identifier is what BTM and the login item recognize, so an unsigned or mis-signed
+    # binary is a failed build, never one moved into place.
+    local sign_err
+    if ! sign_err="$(codesign -fs - -i com.binle.coawake "$swift_bin.new" 2>&1)"; then
+      print -u2 "$APP_CMD_NAME: codesign failed: $sign_err"
+      rm -f -- "$swift_bin.new"
+      return 1
+    fi
     mv -f -- "$swift_bin.new" "$swift_bin"
     return 0
   fi
@@ -117,7 +124,7 @@ main() {
       if compile_if_stale "$swift_src" "$swift_bin"; then
         exit 0
       fi
-      print -u2 "$APP_CMD_NAME: swiftc failed; the next launch compiles on demand or falls back to interpreted swift."
+      print -u2 "$APP_CMD_NAME: build failed (swiftc or codesign); the next launch compiles on demand or falls back to interpreted swift."
       exit 1
       ;;
     start)

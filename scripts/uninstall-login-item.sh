@@ -20,7 +20,18 @@ DOMAIN="gui/$(id -u)"
 
 # bootout reverses bootstrap: stops the supervised process and removes the registration.
 # (We never use `launchctl disable`, which would leave a persistent override behind.)
+# Its status is not the test (it fails harmlessly when nothing is registered); launchd's answer is.
+# The plist is deleted only once launchd confirms the job is gone, so a failed removal is reported
+# and leaves a state the next run can retry, rather than a deleted plist beside a live job.
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+for _ in $(seq 1 100); do
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+  sleep 0.1
+done
+if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+  echo "error: $LABEL is still registered after bootout; left $PLIST in place. Retry, or check: launchctl print $DOMAIN/$LABEL" >&2
+  exit 1
+fi
 rm -f "$PLIST"
 rm -f "$LOG" "/tmp/$LABEL.log" "/tmp/co-awake.log"
 
