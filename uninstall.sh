@@ -62,7 +62,15 @@ info "co-awake uninstaller"
 # --- 1. Start-at-login LaunchAgent ----------------------------------------
 # One removal path: the login-item uninstaller. No inline copy of it here — a second copy drifts, and
 # a failed removal stops the uninstall instead of carrying on to delete the checkout that holds it.
-if [ -e "$PLIST" ]; then
+# A job launchd still holds counts even when its plist is already gone: the program it points at is
+# about to be deleted. `launchctl print` exits 113 for no such job; any other failure stops here.
+label_rc=0
+launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || label_rc=$?
+case "$label_rc" in
+  0|113) ;;
+  *) die "launchctl print gui/$(id -u)/$LABEL failed (exit $label_rc); nothing was removed" ;;
+esac
+if [ -e "$PLIST" ] || [ "$label_rc" = 0 ]; then
   info "Removing start-at-login LaunchAgent…"
   [ -x "$INSTALL_DIR/scripts/uninstall-login-item.sh" ] \
     || die "$PLIST exists but $INSTALL_DIR/scripts/uninstall-login-item.sh is missing; remove the login item by hand first"

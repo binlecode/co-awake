@@ -96,6 +96,49 @@ ${prog}    </array>
 # NOTE: no KeepAlive on purpose — choosing Exit from the menu quits it until next login.
 # Write via bash builtin printf only when the content actually changed, avoiding unnecessary plist
 # modification events and external /bin/cat spawns into ~/Library/LaunchAgents.
+# `launchctl print` exits 0 for a registered job and 113 for none; any other code is launchctl itself
+# failing, which must never read as "gone".
+registered() {
+  local rc=0
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    113) return 1 ;;
+    *) echo "error: launchctl print $DOMAIN/$LABEL failed (exit $rc)" >&2; restore_prev; exit 1 ;;
+  esac
+}
+
+# A failed install puts the login item back the way it was: the previous plist (re-registered if it was
+# registered), or no plist at all. A new RunAtLoad plist left behind unregistered would show Start at
+# Login as off yet start the app at the next login, with no menu path to clear it.
+had_plist=0
+was_registered=0
+backup=""
+if [ -f "$PLIST" ]; then
+  had_plist=1
+  backup="$(mktemp "${TMPDIR:-/tmp}/co-awake-plist.XXXXXX")"
+  cp -p "$PLIST" "$backup"
+fi
+trap '[ -n "$backup" ] && rm -f "$backup"' EXIT
+restore_prev() {
+  if [ "$had_plist" = 1 ]; then
+    cp -p "$backup" "$PLIST"
+    if [ "$was_registered" = 1 ]; then
+      if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then
+        echo "  the previous login item was restored and re-registered." >&2
+      else
+        echo "  the previous plist is back at $PLIST but could not be re-registered; it loads at the next login." >&2
+      fi
+    else
+      echo "  the previous plist is back at $PLIST." >&2
+    fi
+  else
+    rm -f "$PLIST"
+    echo "  no login item was installed; the new plist was removed." >&2
+  fi
+}
+if registered; then was_registered=1; fi
+
 if [ ! -f "$PLIST" ] || [ "$(cat "$PLIST" 2>/dev/null || true)" != "$plist_content" ]; then
   printf '%s\n' "$plist_content" > "$PLIST"
 fi
@@ -115,8 +158,7 @@ launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 # `unchanged` while the old binary keeps running.
 gone=0
 for _ in $(seq 1 100); do
-  if ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 \
-     && { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; }; then
+  if ! registered && { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; }; then
     gone=1
     break
   fi
@@ -124,10 +166,20 @@ for _ in $(seq 1 100); do
 done
 if [ "$gone" != 1 ]; then
   echo "error: $LABEL is still registered or its process (PID ${old_pid:-none}) is still running after bootout;" >&2
-  echo "  nothing was bootstrapped. The plist at $PLIST is current; re-run once the old instance has exited." >&2
+  echo "  nothing was bootstrapped; re-run once the old instance has exited." >&2
+  # The old job is still registered, so only the file goes back; no re-bootstrap.
+  if [ "$had_plist" = 1 ]; then
+    cp -p "$backup" "$PLIST"
+  else
+    rm -f "$PLIST"
+  fi
   exit 1
 fi
-launchctl bootstrap "$DOMAIN" "$PLIST"
+if ! boot_err="$(launchctl bootstrap "$DOMAIN" "$PLIST" 2>&1)"; then
+  echo "error: launchctl bootstrap $DOMAIN $PLIST failed: $boot_err" >&2
+  restore_prev
+  exit 1
+fi
 
 echo "Installed login item: $LABEL"
 echo "  plist:   $PLIST"

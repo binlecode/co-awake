@@ -23,12 +23,24 @@ DOMAIN="gui/$(id -u)"
 # Its status is not the test (it fails harmlessly when nothing is registered); launchd's answer is.
 # The plist is deleted only once launchd confirms the job is gone, so a failed removal is reported
 # and leaves a state the next run can retry, rather than a deleted plist beside a live job.
+# `launchctl print` exits 0 for a registered job and 113 for none; any other code is launchctl itself
+# failing, which must never read as "deregistered" (that would delete the plist beside a live job).
+registered() {
+  local rc=0
+  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    113) return 1 ;;
+    *) echo "error: launchctl print $DOMAIN/$LABEL failed (exit $rc); left $PLIST in place" >&2; exit 1 ;;
+  esac
+}
+
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 for _ in $(seq 1 100); do
-  launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || break
+  registered || break
   sleep 0.1
 done
-if launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; then
+if registered; then
   echo "error: $LABEL is still registered after bootout; left $PLIST in place. Retry, or check: launchctl print $DOMAIN/$LABEL" >&2
   exit 1
 fi

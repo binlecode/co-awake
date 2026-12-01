@@ -57,7 +57,10 @@ say "uninstall (sandboxed: global steps neutralized)"
 # The pkill neutralizer matches the whole `if pkill …` line, not a `pkill -f` substring: the real
 # line carries a `-U "$(id -u)"` scope flag, and a substring pattern would silently stop matching
 # the next time its flags change — letting the smoke test kill the developer's live instance.
-sed -e 's#^PLIST=.*#PLIST="$INSTALL_DIR/nonexistent.plist"#' -e 's#^if pkill .*#if true; then#' \
+# LABEL too: uninstall.sh also acts on a job launchd still holds under that label, and the sandbox must
+# never reach the developer's real login item.
+sed -e 's#^LABEL=.*#LABEL="com.binle.coawake.install-smoke-nonexistent"#' \
+    -e 's#^PLIST=.*#PLIST="$INSTALL_DIR/nonexistent.plist"#' -e 's#^if pkill .*#if true; then#' \
   uninstall.sh > "$ROOT/uninstall-sandbox.sh"
 CO_AWAKE_HOME="$ROOT/share/co-awake" BIN_DIR="$ROOT/bin" \
   bash "$ROOT/uninstall-sandbox.sh" --yes >/dev/null 2>&1

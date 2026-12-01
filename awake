@@ -4,6 +4,8 @@
 set -euo pipefail
 
 readonly APP_CMD_NAME="awake"
+# The ad-hoc signing identifier; must match LABEL in scripts/install-login-item.sh.
+readonly SIGN_ID="com.binle.coawake"
 
 # Absolute, symlink-resolved path of THIS script. The app re-execs it for the update prompt's
 # Restart button (exported as CO_AWAKE_LAUNCHER below), and it is also where the
@@ -60,14 +62,17 @@ exec_binary() {
 # process holding its old inode. `tests/qa.sh` §6 asserts the live instance survives a rebuild.
 compile_if_stale() {
   local swift_src="$1" swift_bin="$2"
-  if [[ -x "$swift_bin" && ! "$swift_src" -nt "$swift_bin" ]]; then
+  # Current means newer than the source AND carrying the right identifier: a binary signed wrong (or not
+  # at all) is rebuilt, never handed to launchd just because its mtime is fresh.
+  if [[ -x "$swift_bin" && ! "$swift_src" -nt "$swift_bin" ]] \
+     && [[ "$(codesign -dv "$swift_bin" 2>&1 | sed -n 's/^Identifier=//p')" == "$SIGN_ID" ]]; then
     return 0
   fi
   if swiftc -O -strict-concurrency=complete "$swift_src" -o "$swift_bin.new" >/dev/null 2>&1; then
     # The signing identifier is what BTM and the login item recognize, so an unsigned or mis-signed
     # binary is a failed build, never one moved into place.
     local sign_err
-    if ! sign_err="$(codesign -fs - -i com.binle.coawake "$swift_bin.new" 2>&1)"; then
+    if ! sign_err="$(codesign -fs - -i "$SIGN_ID" "$swift_bin.new" 2>&1)"; then
       print -u2 "$APP_CMD_NAME: codesign failed: $sign_err"
       rm -f -- "$swift_bin.new"
       return 1
