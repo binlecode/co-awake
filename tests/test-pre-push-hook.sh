@@ -13,6 +13,7 @@
 # template dir so host templates cannot inject hooks. Any fixture setup step that fails aborts the run.
 # Everything lives in one mktemp dir under tmp/, removed on EXIT.
 set -u
+export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 LOCAL_VARS=$(git rev-parse --local-env-vars) && [ -n "$LOCAL_VARS" ] \
   || { echo "  FAIL git rev-parse --local-env-vars"; exit 1; }
 unset $LOCAL_VARS
@@ -26,7 +27,6 @@ T=$(mktemp -d "$PWD/tmp/pre-push-hook.XXXXXX") || { echo "  FAIL mktemp"; exit 1
 trap 'rm -rf "$T"' EXIT
 TMPL="$T/empty-template"; mkdir "$TMPL" || { echo "  FAIL mkdir $TMPL"; exit 1; }
 
-export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=qa GIT_AUTHOR_EMAIL=qa@example.invalid
 export GIT_COMMITTER_NAME=qa GIT_COMMITTER_EMAIL=qa@example.invalid
 
