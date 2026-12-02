@@ -63,11 +63,12 @@ info "co-awake uninstaller"
 # One removal path: the login-item uninstaller. No inline copy of it here — a second copy drifts, and
 # a failed removal stops the uninstall instead of carrying on to delete the checkout that holds it.
 # A job launchd still holds counts even when its plist is already gone: the program it points at is
-# about to be deleted. `launchctl print` exits 113 for no such job; any other failure stops here.
+# about to be deleted. `launchctl print` exits 113 for no such job and 112 when this user has no GUI
+# domain (an ssh session); any other failure stops here.
 label_rc=0
 launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || label_rc=$?
 case "$label_rc" in
-  0|113) ;;
+  0|112|113) ;;
   *) die "launchctl print gui/$(id -u)/$LABEL failed (exit $label_rc); nothing was removed" ;;
 esac
 if [ -e "$PLIST" ] || [ "$label_rc" = 0 ]; then

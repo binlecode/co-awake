@@ -38,6 +38,14 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [3.2.3] - 2026-12-02
+
+### Fixed
+- Login item: `install-login-item.sh` and `uninstall-login-item.sh` fail loudly instead of reading a `launchctl` failure as "no job"; a failed install restores the previous plist (or keeps the new one when the old job had no plist on disk), and a failed restore says so and keeps the backup.
+- `uninstall.sh` removes a job launchd still holds even when its plist is gone, works without a GUI domain (ssh), and stops before deleting the checkout if login-item removal fails.
+- `awake build` rebuilds a binary whose code signature is missing, mis-identified or invalid, and a failed `codesign` fails the build.
+- Start at Login reflects what launchd actually has loaded; a failed toggle shows the script's error.
+
 ## [3.2.2] - 2026-11-10
 
 ### Changed

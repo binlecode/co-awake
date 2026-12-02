@@ -122,7 +122,11 @@ fi
 trap '[ -n "$backup" ] && rm -f "$backup"' EXIT
 restore_prev() {
   if [ "$had_plist" = 1 ]; then
-    cp -p "$backup" "$PLIST"
+    if ! cp -p "$backup" "$PLIST"; then
+      echo "  error: could not put the previous plist back; it is kept at $backup" >&2
+      backup=""  # keep it: the EXIT trap must not delete the only copy
+      return
+    fi
     if [ "$was_registered" = 1 ]; then
       if launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then
         echo "  the previous login item was restored and re-registered." >&2
@@ -132,6 +136,10 @@ restore_prev() {
     else
       echo "  the previous plist is back at $PLIST." >&2
     fi
+  elif [ "$was_registered" = 1 ]; then
+    # The job was live with no plist on disk; bootout removed it and there is no file to restore it
+    # from. Keep the new plist so the item still starts at the next login.
+    echo "  the previous job had no plist to restore; the new plist is kept and loads at the next login." >&2
   else
     rm -f "$PLIST"
     echo "  no login item was installed; the new plist was removed." >&2
@@ -169,7 +177,10 @@ if [ "$gone" != 1 ]; then
   echo "  nothing was bootstrapped; re-run once the old instance has exited." >&2
   # The old job is still registered, so only the file goes back; no re-bootstrap.
   if [ "$had_plist" = 1 ]; then
-    cp -p "$backup" "$PLIST"
+    if ! cp -p "$backup" "$PLIST"; then
+      echo "  error: could not put the previous plist back; it is kept at $backup" >&2
+      backup=""
+    fi
   else
     rm -f "$PLIST"
   fi

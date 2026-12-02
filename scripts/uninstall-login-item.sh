@@ -30,7 +30,7 @@ registered() {
   launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) return 0 ;;
-    113) return 1 ;;
+    112|113) return 1 ;;  # 113: no such job; 112: no GUI domain for this user, so no job either
     *) echo "error: launchctl print $DOMAIN/$LABEL failed (exit $rc); left $PLIST in place" >&2; exit 1 ;;
   esac
 }
