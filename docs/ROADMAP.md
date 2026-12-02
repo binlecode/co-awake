@@ -21,3 +21,4 @@ in the design the row points to — never restated here.
 | ID | Item | Pri | Blocked by |
 |---|---|---|---|
 | R30 | **`--core` is red on a fresh checkout.** With no repo binary `./CoAwake`, the launcher's retired-`CO_AWARENESS_*` refusal names only `CO_AWAKE_*`, not the replacement, so `tests/qa.sh` §2 "launcher refuses CO_AWAKE_DISPLAY" fails (CI core, new worktrees); green once `./awake build` has run. Fix the launcher message or the case. | P1 | — |
+| R31 | **Login-item scripts have no automated coverage.** `scripts/install-login-item.sh`, `scripts/uninstall-login-item.sh` and the login-item step of `uninstall.sh` (launchctl failure vs. no job, restore on failed bootstrap, job registered without a plist) are verified only by hand-run sandbox probes; `tests/qa.sh` never drives them because it has no launchd isolation. | P3 | Worth a `qa.sh` case only if these scripts change again |
