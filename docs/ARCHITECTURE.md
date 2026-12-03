@@ -783,7 +783,10 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 ```
   +--------------------------------------------------+
   | Stop Keep Awake . 29:58 left                     |  <- first row: state + toggle (§ 7.6)
-  | Keep Awake For                                 > |  <- durations, release threshold, sleep assertions
+  | Keep Awake For                                 > |  <- durations, release threshold
+  | Mac held awake - Brave Browser and 1 other       |  <- machine sleep-hold row (§ 7.3), disabled
+  |     Brave Browser (display)                      |  <- one indented row per holder, uncapped,
+  |     caffeinate (idle)                            |     display-holders first, then alphabetical
   |--------------------------------------------------|
   | * CPU: 12%                                       |  <- 10 readout rows = one radio group (hover for split)
   |   Memory: 64%                                    |     click -> setLoadSource
@@ -814,8 +817,16 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 - **One primary value per root row, secondary splits in hover tooltips.** Which half of the chip, which
   pipeline stage, which fan, or battery health/cycles — those secondary splits live on each root row's
   `toolTip` (`sourceTooltipText(for:)` / `breakdownText(for:)`), eliminating duplicate hardware rows.
-- **`Keep Awake For ▸`** holds the duration/process window selector, the battery release threshold, and
-  the machine-wide sleep assertion view (§ 7.3).
+- **`Keep Awake For ▸`** holds the duration/process window selector and, as its last row, the battery
+  release threshold.
+- **Who holds this Mac awake is a root answer, not a setting.** Directly under `Keep Awake For ▸`, the
+  disabled machine row (`Mac held awake — …` / `Idle sleep held…` / `Nothing holding sleep`) and one
+  indented, disabled row per holder (§ 7.3). The holder rows are uncapped and sized to
+  `SleepAssertionMonitor.holders`: `refreshOtherAssertionRows()` retitles rows in place, inserts or
+  removes only the count difference right after the machine row, and touches the menu not at all when the
+  rendered titles are unchanged. Ordering is `orderedAssertionHolders` — display-holders first, then
+  alphabetical — the same ordering `AwakeHold` names its holder from, so the named holder is the first
+  row. `CO_AWAKE_LOG_ASSERTIONS` keeps printing the monitor's own alphabetical list.
 - **Top-level Display Mode radio group (`Runner GIF ▸` · `Trace Chart` · `Live Value`):** `Runner GIF ▸`
   carries the GIF preset submenu (`makePresetsSubmenu()`); `Indicator Bar Tint ▸` appears directly below
   when a full-color GIF preset is active in `Runner GIF` mode. `Start at Login` and the single update row
@@ -918,10 +929,22 @@ Reads machine-wide power management state via `IOPMCopyAssertionsByProcess`:
 - **Noise Filtering:** `Tuning.assertionNoiseOwners` is **two named exceptions**, `powerd` and `WindowServer` — not an is-a-daemon test. (`powerd`'s assertion is literally "Prevent sleep while display is on", so it is present whenever anyone could read the menu.) `backupd` and `sharingd` are signal and must keep showing; don't grow this list into a policy.
 - **Display vs Idle Classification:** Isolates display sleep assertions (`PreventUserIdleDisplaySleep`, `NoDisplaySleepAssertion`) from idle-only assertions.
 - **Machine Hold State (`AwakeHold`):** Determines if any external application is keeping the Mac awake, reporting holder name and scheduled release times in the menu.
-- **3-Tier Visual Indicator:**
-  1. Full Tone ($1.0\alpha$): App's own sleep hold running.
-  2. Foreign Tone ($0.45\alpha$, `keepAwakeBarForeignAlpha`): Mac held awake by an external process.
-  3. Paused Tone ($0.22\alpha$, `keepAwakeBarPausedAlpha`): Armed but suspended due to battery/thermal conditions.
+- **Holder rows, uncapped:** every filtered holder gets its own indented root row under the machine row
+  (§ 6.5) — `owner (display)`, `owner (idle ×2)`, … — with no row cap and no overflow line. The list is
+  0–2 entries in practice; a cap only ever hid the holder someone opened the menu to find.
+- **3-Tier Visual Indicator** (`KeepAwakeTint`, the single source for tone *and* shape, in all three
+  display modes):
+  1. Full Tone ($1.0\alpha$), **solid** line: App's own sleep hold running.
+  2. Foreign Tone ($0.45\alpha$, `keepAwakeBarForeignAlpha`), **split** line: Mac held awake by an external process.
+  3. Paused Tone ($0.22\alpha$, `keepAwakeBarPausedAlpha`), **split** line: Armed but suspended due to battery/thermal conditions.
+  - No tint → no line. The split is two equal segments with a `keepAwakeBarSplitGap` break in the middle,
+    so "mine, and Off releases it" reads by shape even on a small monochrome trace/value slot where 45% and
+    100% alpha are easy to confuse. One geometry helper (`keepAwakeBarSegmentRects`) serves the `.gif`
+    overlay layers and the `.trace`/`.value` images; it caps the gap at a third of the width so segments
+    stay non-negative, and floors segment width to a half point for crisp edges. `.gif` snaps solid ↔ split
+    with actions disabled and never moves the GIF's bottom reserve. The trace/value render signatures key on
+    the tone, which determines the shape, so a shape change always re-renders.
+  - `CO_AWAKE_LOG_AWAKE=1` prints `bar=solid|split|none` beside `tint=`, both derived from `KeepAwakeTint`.
 
 ### 7.4 Process-Bound Windows (`--keep-awake-pid`)
 
@@ -1366,8 +1389,8 @@ Comprehensive reference of values defined in `Tuning`:
 | `batteryCriticalThreshold` | `0.05` | Fraction | Hard safety release floor for Keep Awake (5%) |
 | `keepAwakeBarForeignAlpha` | `0.45` | Alpha | Opacity of track line when machine is held awake externally |
 | `keepAwakeBarPausedAlpha` | `0.22` | Alpha | Opacity of track line when Keep Awake is armed but suspended |
+| `keepAwakeBarSplitGap` | `3.0` | pt | Middle break of the split (foreign/paused) track line; capped at a third of the line width |
 | `assertionRetentionSeconds` | `8.0` | Seconds | Hysteresis retention time for external sleep assertion display |
-| `assertionRowCap` | `4` | Rows | Maximum external assertion rows displayed before overflow row |
 | `labelSlotPadding` | `4.0` | Points | Slack padding added to reserved status item label widths |
 | `labelChartWidth` | `45.0` | Points | Fixed plot width for the menu bar trace chart (sparkline) |
 | `labelChartHeight` | `14.0` | Points | Plot height for the menu bar trace chart |

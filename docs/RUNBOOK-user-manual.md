@@ -218,26 +218,22 @@
                      Until turned off / Until a process exits… / Custom…
                      (倒计时与结束钟点，或暂停原因；仅在需要时出现)
                      Battery Release Threshold: 20%  >  10% / 15% / 20% / 30% / Never / Custom…
+  Mac held awake — <谁> / Idle sleep held… / Nothing holding sleep   <- 整机此刻是否被持有、被谁持有（只读）
+      <进程> (display) / <进程> (idle ×2) …   <- 每个持有睡眠断言的其他进程一行，不设上限；持显示者在前，其余按字母
   ----------------------------------------
   * CPU: 12%                               <- 每个可用读数源一行，只显示主值；点哪行哪行驱动动画
     Memory: 64%                               * 圆点 = 当前驱动源；本机读不到的源自动隐藏
-    ...
+    ...                                       悬停读数行看拆分（P/E 核、各风扇、电池健康度等）
     ANE: 0.31 W
     -> Slowing animation — <原因>         <- 仅在自限流时出现（热 / 低电量模式 / 内存压力）
   ----------------------------------------
-  Diagnostics  >  Mac held awake — <谁> / Nothing holding sleep（整机此刻是否被持有、被谁持有）
-                  Other Assertions（其他进程持有的睡眠断言）
-                  CPU: P 45% · E 12% / GPU: Renderer … · Tiler … / Memory: swap … /
-                  Temperature: P-cores … / Fan: Fan 1 … / Battery: 1.2 A · 92% health …
-                  （拆分读数；读不到或尚未采样的行不出现，不显示 0）
-                  Animation Speed: 1.25x (auto)
-  Settings     >  Display Mode  >  Runner GIF / Trace Chart / Live Value
-                  Runner Preset >  （全部动图预设，任何形态下都在）
-                  Indicator Bar Tint  >  Dusty Teal / Sand / Graphite / Mauve / Sage
-                  Start at Login
-                  Check for Updates… / Checking for Updates… / Update to vX.Y.Z… / Building vX.Y.Z…
-                  （有新版本时根菜单这一行显示为 Settings · Update available）
+  * Runner GIF  >  （全部动图预设）         <- 显示形态三选一
+    Trace Chart
+    Live Value
+    Indicator Bar Tint  >  Dusty Teal / Sand / Graphite / Mauve / Sage   <- 仅彩色动图时出现
   ----------------------------------------
+  * Start at Login
+    Check for Updates… / Update to vX.Y.Z…
   About / Exit
 ```
 
@@ -249,10 +245,10 @@
 
 | 你看到的 | 含义 |
 |---|---|
-| 图标底部实色条 | 本应用正在持有，Mac 不会因空闲睡眠 |
+| 图标底部连续实色条 | 本应用正在持有，Mac 不会因空闲睡眠 |
 | 图标旁倒计时 `29:58` | 定时窗口剩余时间；「直到关闭」或绑定进程的持有没有倒计时 |
-| 色条变淡 | 不是本应用，是别的进程（如你自己跑的 `caffeinate`）在持有 —— 本应用的 `Stop Keep Awake` 关不掉它 |
-| 色条更淡 + 首行带 `· paused` | 已开启但暂时让出：电量低于阈值、电量 ≤ 5%、或机器过热；原因写在 `Keep Awake For ▸` 里；条件解除后自动恢复 |
+| 色条变淡且中间断开 | 不是本应用，是别的进程（如你自己跑的 `caffeinate`）在持有 —— 本应用的 `Stop Keep Awake` 关不掉它；是谁见菜单 `Keep Awake For ▸` 下方那几行 |
+| 色条更淡、中间断开 + 首行带 `· paused` | 已开启但暂时让出：电量低于阈值、电量 ≤ 5%、或机器过热；原因写在 `Keep Awake For ▸` 里；条件解除后自动恢复 |
 
 **Keep Awake 的保护规则**：
 - **电量阈值**（默认 20%，可设 6–100% 或 `Never`）：电池供电且低于阈值时自动暂停，接上电源自动恢复。
@@ -329,7 +325,7 @@ caffeinate -i -w "$PID"                                                # Agent �
 | `awake snapshot` 退出码 2，提示 `build` | 二进制还没编译过。运行 `awake build` 一次即可；`snapshot` 故意不替你编译，避免一次查询变成 30 秒的编译。 |
 | `snapshot` 为什么要 0.3 秒？ | 网速、磁盘、换页、DRAM 总线带宽、神经引擎功耗都是「两次采样之差」，必须等待约 200ms 的物理采样窗口。放电电流等则是即时读数。 |
 | 菜单里某个读数源不见了 | 本机读不到该硬件（如 Intel 无带宽 / 神经引擎、台式机无电池、Air 无风扇），自动隐藏。 |
-| 首行是 `Start Keep Awake`（没开），但 Mac 就是不睡 | 看 `Diagnostics ▸` 最上方的整机状态行和 `Other Assertions`，会列出其他持有睡眠断言的进程。可用 `pmset -g assertions` 交叉核对。 |
+| 首行是 `Start Keep Awake`（没开），但 Mac 就是不睡 | 看菜单 `Keep Awake For ▸` 正下方的整机状态行（`Mac held awake — …`）和它下面缩进的几行：每个持有睡眠断言的其他进程一行。可用 `pmset -g assertions` 交叉核对。 |
 | Keep Awake 自己暂停了 | 首行会带 `· paused`，`Keep Awake For ▸` 里写明原因：电量低、电量 ≤ 5%，或机器过热。条件解除后自动恢复。 |
 | 暂停时定时窗口会顺延吗？ | 不会。窗口按墙上时钟走，暂停期间照样倒计时。如果暂停期间就过了结束时间：同一次运行里条件解除后大约 1 秒就自动结束；在那之前首行仍是 `Stop Keep Awake · paused`（没有倒计时），点它就彻底关闭。应用重启后，过期的窗口不会恢复。 |
 | 怎么关掉 Keep Awake？ | 点菜单首行 `Stop Keep Awake …`，或 Option-click 图标。`Keep Awake For ▸` 里没有 `Off`。 |

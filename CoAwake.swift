@@ -603,11 +603,6 @@ private enum Tuning {
     // the user is still looking.
     static let assertionRetentionSeconds: Double = 8.0
 
-    // Rows before the "…and N more" overflow line. The section is inline in a submenu that is already
-    // ~17 rows, and the filtered list is 0–2 entries in practice; the overflow row exists so a cap is
-    // never silent.
-    static let assertionRowCap: Int = 4
-
     // Keep-awake track line tints — a warm/cool pairing (design POC). Each option carries two tones
     // so the 2pt line holds contrast on both menu-bar appearances: lighter on a dark bar, deeper on a
     // light one (the bestMatch lives in KeepAwakeColor.color(for:)). "Dusty Teal" is the default —
@@ -628,6 +623,13 @@ private enum Tuning {
     static let keepAwakeBarSageLight = NSColor(srgbRed: 0.392, green: 0.522, blue: 0.353, alpha: 1) // #64855A
     static let keepAwakeBarThickness: CGFloat = 2.0
     static let keepAwakeBarGap: CGFloat = 1.0
+    // The break in the middle of the line for a hold that is NOT our own running one (foreign, paused).
+    // Shape, not just alpha, carries "mine vs not": on a 22–45pt monochrome trace/value slot a 45% line
+    // and a solid one are easy to confuse at a glance, a broken one and a solid one are not. 3pt is wide
+    // enough to read on a 1x bar and narrow enough to stay one line rather than two dashes; the geometry
+    // helper (keepAwakeBarSegmentRects) caps it at a third of the width so a narrow slot never yields
+    // negative segments.
+    static let keepAwakeBarSplitGap: CGFloat = 3.0
 
     // Status bar trace-chart monochrome colors (calibrated for dark/light appearance).
     static let traceChartMonoDark = NSColor(white: 0.90, alpha: 1.0)
@@ -806,8 +808,8 @@ private enum MenuTitle {
     }
     static func keepAwakeProcessRow(_ label: String) -> String { keepAwakeUntilExitsSegment(label) }
 
-    // Indented rows under the machine-state row in `Keep Awake For ▸` listing OTHER processes' sleep
-    // assertions, summarized by display vs idle hold count.
+    // Indented top-level rows under the machine-state row listing OTHER processes' sleep assertions,
+    // summarized by display vs idle hold count.
     static func otherAssertionRow(owner: String, types: [(type: String, count: Int)]) -> String {
         var displayCount = 0
         var idleCount = 0
@@ -828,7 +830,6 @@ private enum MenuTitle {
         let summary = parts.joined(separator: ", ")
         return summary.isEmpty ? owner : "\(owner) (\(summary))"
     }
-    static func otherAssertionsMore(_ count: Int) -> String { "…and \(count) more" }
 
     // The machine-state row: whether THIS MAC is being held awake right now, by anyone. The distinction
     // from every other keep-awake surface is that those report our own *intent* and this reports the
@@ -3963,8 +3964,7 @@ private final class TelemetryCore {
 private final class SleepAssertionMonitor {
     // One filtered row: an owner, and every assertion type it holds. Grouped per OWNER rather than per
     // owner+type because a single process routinely holds several — `caffeinate -di` holds two, and one
-    // process burning two of `Tuning.assertionRowCap` slots is what pushed a real 5-holder reading into
-    // the overflow row. Per-type counts are kept, so collapsing the rows loses nothing: the count
+    // process listed twice would double-count it in a list the user reads as "who". Per-type counts are kept, so collapsing the rows loses nothing: the count
     // matters because the founding observation was three simultaneous caffeinates.
     struct TypeCount {
         let type: String
@@ -4682,11 +4682,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // The .value readout as last drawn. The button renders it as an image (.imageOnly), so button.title
     // is empty; logSlotGeometry reports this instead (qa.sh §3c/§5 read label="..." from LOG_SLOTS).
     private var lastValueDisplayText: String = ""
-    // "Other Assertions" — the read-only section listing other processes' sleep assertions. Rows are
-    // pre-created (cap + the overflow line + the `none` line) and driven by isHidden/title, the
-    // otherSourceRowItems pattern: refresh must never add or remove NSMenuItems.
+    // "Other Assertions" — one indented, disabled top-level row per holder, directly under
+    // machineAwakeItem, in display-first order. Uncapped, so the list is sized to the holders: refresh
+    // inserts/removes rows at the tail and retitles the rest, and skips the menu entirely when the
+    // rendered titles are unchanged.
     private var otherAssertionRowItems: [NSMenuItem] = []
-    private var otherAssertionsMoreItem: NSMenuItem!
     private let assertionMonitor = SleepAssertionMonitor()
     // The armed window, kept alongside the deadline because remaining time alone can't say which row
     // to mark (it shrinks). `.indefinite` whenever no window is armed.
@@ -4733,9 +4733,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // trusted. Tuning.batteryThresholdOff (0) means "never release on charge
     // alone"; the 5% critical floor is checked first either way and is not configurable.
     private var keepAwakeBatteryThreshold: Double = Tuning.batteryLowThresholdDefault
-    // Sibling overlay layer on animationView.layer, on top of the frame contents. The keep-awake
-    // track line; hidden unless caffeinate is actually running. NEVER composited into renderedFrames.
-    private var keepAwakeBar: CALayer?
+    // Sibling overlay layers on animationView.layer, on top of the frame contents: the keep-awake
+    // track line as two segments — both together for the solid line, side by side with a break for the
+    // split one (keepAwakeBarSegmentRects). Hidden when there is no tint. NEVER composited into
+    // renderedFrames.
+    private var keepAwakeBarSegments: [CALayer] = []
 
     // MARK: - Lifecycle
 
@@ -4869,6 +4871,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         keepAwakeToggleItem = NSMenuItem(title: MenuTitle.keepAwakeStart, action: #selector(toggleKeepAwakeRootAction), keyEquivalent: "")
         infoMenu.addItem(keepAwakeToggleItem)
         infoMenu.addItem(makeKeepAwakeMenuItem())
+        // Who holds this Mac awake, at top level under the window selector: the machine row, then one
+        // indented row per holder, inserted after it on refresh (refreshOtherAssertionRows).
+        machineAwakeItem = NSMenuItem(title: MenuTitle.machineAwakeNone, action: nil, keyEquivalent: "")
+        machineAwakeItem.isEnabled = false
+        infoMenu.addItem(machineAwakeItem)
         infoMenu.addItem(NSMenuItem.separator())
 
         // Unified source list: each readout is also the radio that picks the driving source — one
@@ -5100,7 +5107,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         return batteryThresholdMenuItem
     }
 
-    // "Keep Awake For ▸" submenu: the window group, its status row, and the battery release threshold.
+    // "Keep Awake For ▸" submenu: the window group, its status row, and the battery release threshold
+    // (the last row).
     private func makeKeepAwakeMenuItem() -> NSMenuItem {
         keepAwakeMenuItem = NSMenuItem(title: MenuTitle.keepAwakeFor, action: nil, keyEquivalent: "")
         let keepAwakeSubmenu = NSMenu(title: MenuTitle.keepAwakeFor)
@@ -5127,36 +5135,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         keepAwakeSubmenu.addItem(NSMenuItem.separator())
         keepAwakeSubmenu.addItem(makeBatteryThresholdMenuItem())
 
-        keepAwakeSubmenu.addItem(NSMenuItem.separator())
-        makeSleepAssertionItems().forEach(keepAwakeSubmenu.addItem)
-
         keepAwakeMenuItem.submenu = keepAwakeSubmenu
         return keepAwakeMenuItem
-    }
-
-    // The machine row plus Other Assertions — read-only evidence of who holds this Mac awake. Returned
-    // as rows rather than a submenu so the caller decides where the section lives; refresh addresses
-    // the stored items, never menu positions.
-    private func makeSleepAssertionItems() -> [NSMenuItem] {
-        var items: [NSMenuItem] = []
-        machineAwakeItem = NSMenuItem(title: MenuTitle.machineAwakeNone, action: nil, keyEquivalent: "")
-        machineAwakeItem.isEnabled = false
-        items.append(machineAwakeItem)
-
-        for _ in 0..<Tuning.assertionRowCap {
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            item.indentationLevel = 1
-            item.isHidden = true
-            items.append(item)
-            otherAssertionRowItems.append(item)
-        }
-        otherAssertionsMoreItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-        otherAssertionsMoreItem.isEnabled = false
-        otherAssertionsMoreItem.indentationLevel = 1
-        otherAssertionsMoreItem.isHidden = true
-        items.append(otherAssertionsMoreItem)
-        return items
     }
 
     private func makeKeepAwakeTintMenuItem() -> NSMenuItem {
@@ -6291,12 +6271,18 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         var tintSignature: String { "\(isHeld)|\(ownRunning)|\(isPartial)|\(foreignOwners.count)" }
     }
 
-    private var awakeHold: AwakeHold {
-        // Display-holders first, then alphabetical: when isHeld comes from a foreign hold, the owner the
-        // row names is one that is actually holding the display rather than whoever sorts first.
-        let ordered = assertionMonitor.holders.sorted {
+    // Display-holders first, then alphabetical: when isHeld comes from a foreign hold, the owner the
+    // machine row names is one that is actually holding the display rather than whoever sorts first. One
+    // ordering for the machine row and the holder rows under it, so the named holder is the first row.
+    // The monitor's own (alphabetical) order stays what CO_AWAKE_LOG_ASSERTIONS prints.
+    private var orderedAssertionHolders: [SleepAssertionMonitor.Holder] {
+        assertionMonitor.holders.sorted {
             ($0.displayHeld ? 0 : 1, $0.owner) < ($1.displayHeld ? 0 : 1, $1.owner)
         }
+    }
+
+    private var awakeHold: AwakeHold {
+        let ordered = orderedAssertionHolders
         let remaining = keepAwakeDeadline?.timeIntervalSinceNow
         return AwakeHold(
             ownRunning: sleepPreventer.isRunning,
@@ -6419,30 +6405,32 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         )
     }
 
-    // Render the "Other Assertions" section from the monitor's already-filtered list. Addresses the
-    // stored arrays, never menu positions. Two rules the rows encode:
-    //   - `none` is a row, not an empty section: "nothing else holds one" is the answer someone opened
-    //     this submenu for, and an absent section doesn't say the app looked.
-    //   - the cap is never silent — the overflow row names how many were dropped.
+    // Render the "Other Assertions" rows from the monitor's already-filtered list, uncapped, in the
+    // order the machine row names them (orderedAssertionHolders) so the holder it names is the first row.
+    // `none` needs no row of its own: the machine row above already answers it. Rows are reused in
+    // place; only the count difference is inserted/removed, right after machineAwakeItem.
     private func refreshOtherAssertionRows() {
-        let holders = assertionMonitor.holders
-        if holders.isEmpty {
-            for item in otherAssertionRowItems { item.isHidden = true }
-            otherAssertionsMoreItem.isHidden = true
-            return
+        let titles = orderedAssertionHolders.map { holder in
+            MenuTitle.otherAssertionRow(owner: holder.owner, types: holder.types.map { ($0.type, $0.count) })
         }
-
-        let shown = min(holders.count, otherAssertionRowItems.count)
-        for (index, item) in otherAssertionRowItems.enumerated() {
-            guard index < shown else { item.isHidden = true; continue }
-            let holder = holders[index]
-            item.title = MenuTitle.otherAssertionRow(
-                owner: holder.owner, types: holder.types.map { ($0.type, $0.count) })
-            item.isHidden = false
+        guard titles != otherAssertionRowItems.map(\.title) else { return }
+        let anchor = infoMenu.index(of: machineAwakeItem)
+        precondition(anchor >= 0, "machineAwakeItem must be in infoMenu")
+        while otherAssertionRowItems.count > titles.count {
+            infoMenu.removeItem(otherAssertionRowItems.removeLast())
         }
-        let dropped = holders.count - shown
-        otherAssertionsMoreItem.title = MenuTitle.otherAssertionsMore(dropped)
-        otherAssertionsMoreItem.isHidden = dropped == 0
+        for (index, title) in titles.enumerated() {
+            if index < otherAssertionRowItems.count {
+                let item = otherAssertionRowItems[index]
+                if item.title != title { item.title = title }
+            } else {
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.isEnabled = false
+                item.indentationLevel = 1
+                infoMenu.insertItem(item, at: anchor + 1 + index)
+                otherAssertionRowItems.append(item)
+            }
+        }
     }
 
     // Sample the other-holders list. Called from the 2s tick UNCONDITIONALLY — a deliberate exception to
@@ -6489,14 +6477,17 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // The RENDERED tone, off the same function both surfaces resolve through — so `tint=paused` asserts
         // what the line and the label actually wear, which no shell could otherwise see at 22% alpha.
         let paused = keepAwakeArmedNotHolding
-        let tint = keepAwakeTint(for: hold, paused: paused)?.rawValue ?? "none"
+        let tone = keepAwakeTint(for: hold, paused: paused)
+        let tint = tone?.rawValue ?? "none"
+        // The line's SHAPE, off the same tone: solid for our own running hold, split for foreign/paused.
+        let bar = tone.map { $0.isSplit ? "split" : "solid" } ?? "none"
         fputs("AWAKE hold=\(state) own=\(hold.ownRunning ? 1 : 0)"
               + " display=\(hold.foreignDisplayHeld ? 1 : 0) idle=\(hold.foreignIdleHeld ? 1 : 0)"
               + " owners=\(hold.foreignOwners.count) paused=\(paused ? 1 : 0)"
               // 0 rather than an absent field when nothing is bound, so a shell can assert the release
               // (bound_pid going 0) and not merely the arm.
               + " bound_pid=\(keepAwakeBoundPID ?? 0)"
-              + " tint=\(tint) row=\"\(hold.rowText)\"\n", stderr)
+              + " bar=\(bar) tint=\(tint) row=\"\(hold.rowText)\"\n", stderr)
     }
 
     // Debug/test hook: CO_AWARENESS_LOG_ANIMATION=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
@@ -6781,17 +6772,18 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
             lastValueDisplayText = displayText
             let appearance = button.effectiveAppearance
+            let valueTone = keepAwakeTint(for: awakeHold, paused: keepAwakeArmedNotHolding)
             let sig = ValueRenderSignature(
                 displayText: displayText,
                 totalWidthHalfPt: Int((totalW * 2.0).rounded()),
                 isDark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                tintTone: keepAwakeTint(for: awakeHold, paused: keepAwakeArmedNotHolding)?.rawValue ?? "none",
+                tintTone: valueTone?.rawValue ?? "none",
                 activeColorRaw: usesColorBarTint ? activeKeepAwakeColor.rawValue : -1
             )
             if button.image == nil || sig != lastValueRenderSignature {
                 lastValueRenderSignature = sig
                 button.image = makeValueLabelImage(
-                    displayText: displayText, totalWidth: totalW, pad: pad, tintColor: tintColor
+                    displayText: displayText, totalWidth: totalW, pad: pad, tintColor: tintColor, tone: valueTone
                 )
             }
             if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
@@ -6857,7 +6849,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // Bottom-up: 1pt pad, underline, gap, then the text band to the top. The text sits at a fixed y whether
     // or not the underline is drawn, so toggling Keep Awake never jumps it.
     private func makeValueLabelImage(
-        displayText: String, totalWidth totalW: CGFloat, pad: CGFloat, tintColor: NSColor?
+        displayText: String, totalWidth totalW: CGFloat, pad: CGFloat, tintColor: NSColor?, tone: KeepAwakeTint?
     ) -> NSImage {
         let imageHeight = Tuning.labelChartImageHeight
         let underlineY: CGFloat = 1.0
@@ -6867,11 +6859,14 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             .foregroundColor: NSColor.labelColor,
         ]
         let img = NSImage(size: NSSize(width: totalW, height: imageHeight), flipped: false) { _ in
-            if let tint = tintColor {
+            if let tint = tintColor, let tone {
                 tint.setFill()
-                NSBezierPath(rect: NSRect(
-                    x: pad / 2.0, y: underlineY, width: max(totalW - pad, 1), height: Tuning.keepAwakeBarThickness
-                )).fill()
+                for rect in Self.keepAwakeBarSegmentRects(
+                    minX: pad / 2.0, y: underlineY, width: max(totalW - pad, 1),
+                    height: Tuning.keepAwakeBarThickness, isSplit: tone.isSplit
+                ) {
+                    NSBezierPath(rect: rect).fill()
+                }
             }
             let textSize = (displayText as NSString).size(withAttributes: attrs)
             let textY = bandY + (imageHeight - bandY - textSize.height) / 2.0
@@ -6931,12 +6926,17 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             let plot = NSRect(x: chartX, y: barOriginY, width: chartWidth, height: chartHeight)
             let slotWidth = plot.width / CGFloat(barCount)
 
-            // Keep-awake underline: when held awake or armed/suspended, illuminate the track below the bars.
-            if let barColor = self.keepAwakeTintColor(for: hold, paused: paused, appearance: appearance) {
+            // Keep-awake underline: when held awake or armed/suspended, illuminate the track below the bars —
+            // solid for our own running hold, split for the others.
+            if let barColor = self.keepAwakeTintColor(for: hold, paused: paused, appearance: appearance),
+               let tone = self.keepAwakeTint(for: hold, paused: paused) {
                 barColor.setFill()
-                NSBezierPath(rect: NSRect(
-                    x: plot.minX, y: underlineY, width: plot.width, height: Tuning.keepAwakeBarThickness
-                )).fill()
+                for rect in Self.keepAwakeBarSegmentRects(
+                    minX: plot.minX, y: underlineY, width: plot.width,
+                    height: Tuning.keepAwakeBarThickness, isSplit: tone.isSplit
+                ) {
+                    NSBezierPath(rect: rect).fill()
+                }
             } else if samples.isEmpty {
                 NSColor.quaternaryLabelColor.setFill()
                 NSBezierPath(rect: NSRect(x: plot.minX, y: barOriginY, width: plot.width, height: 1.0)).fill()
@@ -7959,11 +7959,13 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // Built once during animation-view setup. A sibling sublayer ON TOP of the frame-content layer,
     // hidden by default. It NEVER touches the frame contents, so a toggle costs no re-rasterization.
     private func installKeepAwakeBar(on host: CALayer) {
-        let bar = CALayer()
-        bar.isHidden = true
-        host.addSublayer(bar)
-        keepAwakeBar = bar
-        
+        keepAwakeBarSegments = (0..<2).map { _ in
+            let segment = CALayer()
+            segment.isHidden = true
+            host.addSublayer(segment)
+            return segment
+        }
+
         let gifLayer = CALayer()
         gifLayer.contentsGravity = .resizeAspect
         gifLayer.masksToBounds = true
@@ -7973,17 +7975,25 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // Called on toggle, on suspend/resume via conditions, and whenever the item resizes (applySizing).
     // Shows the line whenever there is anything to say — the Mac is held by anyone, or our own hold is
-    // armed but suspended — and distinguishes the three by tone, never by presence alone.
+    // armed but suspended — and distinguishes the three by tone, and ours from the other two by shape
+    // (solid vs split), never by presence alone.
     private func updateKeepAwakeBar() {
         updateDisplaySlot()
-        guard let bar = keepAwakeBar, let host = animationView?.layer else { return }
+        guard !keepAwakeBarSegments.isEmpty, let host = animationView?.layer else { return }
         // Not keyed on our own child alone: a bare `caffeinate` in a terminal lights the line too (R16), and
         // so does an armed-but-suspended hold of ours (R7). keepAwakeTint holds the precedence.
         let hold = awakeHold
         let paused = keepAwakeArmedNotHolding
-        bar.isHidden = !hold.isHeld && !paused
-        
-        // No implicit position/size animation — the bar should snap, not slide, on resize.
+        let tint = keepAwakeTint(for: hold, paused: paused)
+        let rects = tint.map {
+            Self.keepAwakeBarSegmentRects(
+                minX: 0, y: 0, width: host.bounds.width, height: Tuning.keepAwakeBarThickness, isSplit: $0.isSplit)
+        } ?? []
+        let color = keepAwakeTintColor(
+            for: hold, paused: paused, appearance: statusItem.button?.effectiveAppearance)?.cgColor
+
+        // No implicit position/size/visibility animation — the bar snaps, never slides or fades, on
+        // resize and on a solid ↔ split toggle.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // Fixed geometry regardless of visibility: the GIF never moves when the bar toggles.
@@ -7991,12 +8001,31 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let gifW = host.bounds.width
         let btnH = host.bounds.height
         gifLayer?.frame = CGRect(x: 0, y: reserveBottom, width: gifW, height: max(btnH - reserveBottom, 1))
-        bar.frame = CGRect(x: 0, y: 0, width: host.bounds.width, height: Tuning.keepAwakeBarThickness)
-        if !bar.isHidden {
-            bar.backgroundColor = keepAwakeTintColor(
-                for: hold, paused: paused, appearance: statusItem.button?.effectiveAppearance)?.cgColor
+        for (index, segment) in keepAwakeBarSegments.enumerated() {
+            guard index < rects.count else { segment.isHidden = true; continue }
+            segment.frame = rects[index]
+            segment.backgroundColor = color
+            segment.isHidden = false
         }
         CATransaction.commit()
+    }
+
+    // The single geometry of the Keep Awake line, shared by the .gif layers and the .trace/.value images:
+    // one rect for the solid line, or two equal segments with a Tuning.keepAwakeBarSplitGap break in the
+    // middle. The gap is capped at a third of the width so a narrow slot keeps both segments non-negative,
+    // and the segment width is floored to a half point so both edges stay crisp on a 2x bar; the leftover
+    // goes to the gap, so the pair still spans exactly `width`.
+    private static func keepAwakeBarSegmentRects(
+        minX: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat, isSplit: Bool
+    ) -> [CGRect] {
+        let width = max(width, 0)
+        guard isSplit else { return [CGRect(x: minX, y: y, width: width, height: height)] }
+        let gap = min(Tuning.keepAwakeBarSplitGap, width / 3)
+        let segmentWidth = (((width - gap) / 2) * 2).rounded(.down) / 2
+        return [
+            CGRect(x: minX, y: y, width: segmentWidth, height: height),
+            CGRect(x: minX + width - segmentWidth, y: y, width: segmentWidth, height: height),
+        ]
     }
 
     // The tint the bar and the label wear, or nil when nothing is held and nothing is armed. Three tones,
@@ -8054,6 +8083,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             case .paused: return Tuning.keepAwakeBarPausedAlpha
             }
         }
+
+        // Only our own running hold draws the continuous line; every hold that Off cannot release, or
+        // that is not holding, breaks in the middle (keepAwakeBarSegmentRects). Derived from the tone so
+        // the render signatures, which key on the tone, invalidate on every shape change too.
+        var isSplit: Bool { self != .own }
     }
 
     private func keepAwakeTint(for hold: AwakeHold, paused: Bool) -> KeepAwakeTint? {

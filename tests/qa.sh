@@ -884,9 +884,10 @@ else
   out=$(awake 6)
   last=$(echo "$out" | tail -1)
   # `tint=foreign` rides along here rather than in a case of its own: the tone is what the track line and
-  # the label actually wear, and this is already the run that produces a foreign hold.
-  mk "a foreign display hold reads as held awake, in the foreign tone" \
-     "$(echo "$last" | grep -q 'hold=foreign .*display=1 .*tint=foreign' && echo 1 || echo 0)" "got: $last"
+  # the label actually wear, and this is already the run that produces a foreign hold. `bar=split` is the
+  # line's shape off the same tone: only our own running hold draws it solid.
+  mk "a foreign display hold reads as held awake, in the foreign tone, on a split line" \
+     "$(echo "$last" | grep -q 'hold=foreign .*display=1 .*bar=split tint=foreign' && echo 1 || echo 0)" "got: $last"
   # 2. Attribution and the release time. Both are about the owner the row NAMES, and the row names one
   # holder — display-holders first, then alphabetical. So these two cases only mean something when our
   # fixture is the one named: a browser playing video holds a display assertion too and sorts first
@@ -939,8 +940,8 @@ else
   # 5. Our OWN window: attributed to this app, with the countdown, and it must DECREMENT — a frozen
   # countdown is the failure this row shares with the one above it.
   out=$(awake 7 --keep-awake 30m)
-  mk "our own hold is attributed to this app, in the full tone" \
-     "$(echo "$out" | tail -1 | grep -qE 'hold=(own|both) .*tint=own row="Mac held awake — this app · ' && echo 1 || echo 0)" \
+  mk "our own hold is attributed to this app, in the full tone, on a solid line" \
+     "$(echo "$out" | tail -1 | grep -qE 'hold=(own|both) .*bar=solid tint=own row="Mac held awake — this app · ' && echo 1 || echo 0)" \
      "got: $(echo "$out" | tail -1)"
   counts=$(echo "$out" | grep -o 'this app · [0-9:]*' | sort -u | wc -l | tr -d ' ')
   mk "its countdown decrements across ticks ($counts distinct readings)" \
@@ -953,8 +954,8 @@ else
          "sleep assertion throughout, which is signal, not noise]"
     echo "       last: $(echo "$out" | tail -1)"
   else
-    mk "with nothing holding sleep the row says so, and wears no tone" \
-       "$(echo "$out" | tail -1 | grep -q 'hold=none .*tint=none row="Nothing holding sleep"' && echo 1 || echo 0)" \
+    mk "with nothing holding sleep the row says so, and wears no tone and no line" \
+       "$(echo "$out" | tail -1 | grep -q 'hold=none .*bar=none tint=none row="Nothing holding sleep"' && echo 1 || echo 0)" \
        "got: $(echo "$out" | tail -1)"
   fi
 
@@ -970,8 +971,8 @@ else
          "held and the foreign tone correctly outranks our pause — see the next case]"
     echo "       last: $last"
   else
-    mk "an armed-but-suspended hold shows the paused tone, not nothing" \
-       "$(echo "$last" | grep -q 'paused=1 .*tint=paused' && echo 1 || echo 0)" "got: $last"
+    mk "an armed-but-suspended hold shows the paused tone on a split line, not nothing" \
+       "$(echo "$last" | grep -q 'paused=1 .*bar=split tint=paused' && echo 1 || echo 0)" "got: $last"
   fi
   # That precedence, asserted rather than assumed: with the fixture holding the display, the same paused
   # hold reads foreign, because this surface reports the machine before it reports us.
@@ -979,8 +980,8 @@ else
   last=$(awake 5 --keep-awake 30m | tail -1)
   wait $probe_pid 2>/dev/null
   unset CO_AWAKE_FORCE_BATTERY
-  mk "a foreign display hold outranks our pause" \
-     "$(echo "$last" | grep -q 'paused=1 .*tint=foreign' && echo 1 || echo 0)" "got: $last"
+  mk "a foreign display hold outranks our pause (split line, foreign tone)" \
+     "$(echo "$last" | grep -q 'paused=1 .*bar=split tint=foreign' && echo 1 || echo 0)" "got: $last"
 fi
 rm -f "$PROBE" "$AW"
 echo "  machine sleep-hold state: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))

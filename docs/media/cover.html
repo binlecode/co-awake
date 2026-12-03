@@ -471,8 +471,11 @@
   .awake-line.on{opacity:1}
   /* Armed, but a condition has released the hold — the R7 tone. Dim rather than absent, or the demo
      reproduces the very bug the app fixed: suspended looking exactly like Off. The glow is dropped
-     with it (set inline by JS), since a glowing faint line reads as lit, not paused. */
-  .awake-line.paused{opacity:.3}
+     with it (set inline by JS), since a glowing faint line reads as lit, not paused. Broken in the
+     middle like the app's (Tuning.keepAwakeBarSplitGap, 3pt): only a running hold of ours is solid. */
+  .awake-line.paused{opacity:.3;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
   /* the line's tint is set inline by JS from the selected swatch (5 colors) */
 
   /* The tint picker itself lives in §mark (.swatch-row / .swatch) — that section owns the
@@ -815,9 +818,9 @@
         <p class="tight">Both marks key on <b>what is actually holding the Mac</b>, never on the menu
           checkmark — and brightness tracks <i>how much of a hold there is</i>, rather than simply meaning
           “held”. Three tones, always in step with each other: <b>solid</b> while this app is holding the
-          Mac awake; <b>reduced</b> when the hold is someone else's, because held is held but only this
+          Mac awake; <b>reduced and broken in the middle</b> when the hold is someone else's, because held is held but only this
           app's own is one it can release, and a single tint for both would blur that; and <b>fainter
-          still</b> when the toggle is on but a low battery or a hot machine has let the hold go for now.
+          still, and broken too,</b> when the toggle is on but a low battery or a hot machine has let the hold go for now.
           That last one used to go fully dark — identical to Off — so a window that released itself at 3am
           looked all morning like one you never switched on. An indicator that can't tell <i>suspended</i>
           from <i>off</i> is lying at exactly the moment it matters.</p>
@@ -926,16 +929,16 @@
           <li>The menu's <b>first row is the switch</b> — <span class="mono">Start Keep Awake</span>, or
             <span class="mono">Stop Keep Awake · 29:58 left</span> while it runs — the same toggle as
             ⌥-click. Durations live under <span class="mono">Keep Awake For</span>, and the tint you pick
-            under <span class="mono">Settings</span> becomes
+            under <span class="mono">Indicator Bar Tint</span> becomes
             <a href="#mark">the mark under the icon and on the label</a>.</li>
-          <li><b>And it tells you when something <i>else</i> is holding your Mac awake.</b> Under <span class="mono">Keep Awake For</span>,
+          <li><b>And it tells you when something <i>else</i> is holding your Mac awake.</b> Right under <span class="mono">Keep Awake For</span>, at the top of the menu,
             the machine-state row answers the real question — <span class="mono">Mac held awake — caffeinate · until
             8:18&nbsp;PM</span>, naming the holder, or <span class="mono">Nothing holding sleep</span> — and
-            directly below it lists every other process holding a sleep assertion, summarized by display vs. idle hold
+            directly below it lists every other process holding a sleep assertion, one row each, however many, summarized by display vs. idle hold
             from IOKit's public power-management API. So <i>“the app isn't holding, so why won't my Mac sleep?”</i> has an answer in
             the menu instead of in <span class="mono">pmset -g assertions</span>.
             A hold you didn't start tints the track line
-            too — <b>faded</b>, not solid, because only this app's own hold is one that
+            too — <b>faded and broken in the middle</b>, not solid, because only this app's own hold is one that
             <span class="mono">Stop Keep Awake</span>
             can release. Read-only —
             there's no button here to kill anyone else's process.</li>
@@ -1194,8 +1197,8 @@
     var cause=firstActive();
     var running=enabled && !cause;
     awToggle.setAttribute('aria-checked',enabled?'true':'false');
-    // Three tones, mirroring keepAwakeTint in the app: solid while holding, faint while armed but
-    // suspended, hidden when off. The faint one is the whole point — see .awake-line.paused.
+    // Three tones, mirroring keepAwakeTint in the app: solid while holding, faint and split while armed
+    // but suspended, hidden when off. The faint one is the whole point — see .awake-line.paused.
     if(awLine){ var b=BAR[color]||BAR.teal;
       awLine.classList.toggle('on',running);
       awLine.classList.toggle('paused',enabled && !running);
