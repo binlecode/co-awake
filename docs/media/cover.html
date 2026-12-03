@@ -546,6 +546,7 @@
   .dash .drow .v{color:rgba(236,230,216,.92); font-variant-numeric:tabular-nums}
   .dash .drow-action{font-weight:500}
   .dash .drow-sub .v{opacity:.45; font-size:11px}
+  .dash .drow-info .k{color:rgba(236,230,216,.38); cursor:default}
   .readout-stage .caption{font-family:var(--mono); font-size:10.5px; letter-spacing:.06em;
     color:rgba(255,255,255,.6); text-align:center}
 
@@ -743,6 +744,7 @@
         <div class="dash" role="menu" aria-label="Simulated co-awake dropdown menu">
           <div class="drow drow-action"><span class="k">Stop Keep Awake</span><span class="v" style="color:var(--river)">29:58 left</span></div>
           <div class="drow drow-sub"><span class="k">Keep Awake For</span><span class="v">▸</span></div>
+          <div class="drow drow-info" aria-disabled="true"><span class="k">Mac held awake — this app · 29:58</span><span class="v"></span></div>
           <div class="dsep"></div>
           <div class="drow active" data-metric="CPU 47%" data-pct="47"><span class="k">● CPU</span><span class="v" id="dashUsage">47%</span></div>
           <div class="drow" data-metric="MEM 54%" data-pct="54"><span class="k">&nbsp;&nbsp;Memory</span><span class="v">54%</span></div>

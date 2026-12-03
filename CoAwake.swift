@@ -6649,9 +6649,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let cdWidth = countdownTemplate.map { measuredTextWidth($0) } ?? 0
         let gap = Tuning.labelChartCountdownGap
         let pad = Tuning.labelSlotPadding
-        let tintColor = keepAwakeTintColor(
-            for: awakeHold, paused: keepAwakeArmedNotHolding, appearance: button.effectiveAppearance
-        )
+        // One tone read per pass: the .gif countdown colour and the .value bar colour and shape all derive from it.
+        let tone = keepAwakeTint(for: awakeHold, paused: keepAwakeArmedNotHolding)
+        let tintColor = tone.map { keepAwakeTintColor(for: $0, appearance: button.effectiveAppearance) }
 
         switch effectiveDisplayMode {
         case .gif:
@@ -6772,18 +6772,17 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
             lastValueDisplayText = displayText
             let appearance = button.effectiveAppearance
-            let valueTone = keepAwakeTint(for: awakeHold, paused: keepAwakeArmedNotHolding)
             let sig = ValueRenderSignature(
                 displayText: displayText,
                 totalWidthHalfPt: Int((totalW * 2.0).rounded()),
                 isDark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
-                tintTone: valueTone?.rawValue ?? "none",
+                tintTone: tone?.rawValue ?? "none",
                 activeColorRaw: usesColorBarTint ? activeKeepAwakeColor.rawValue : -1
             )
             if button.image == nil || sig != lastValueRenderSignature {
                 lastValueRenderSignature = sig
                 button.image = makeValueLabelImage(
-                    displayText: displayText, totalWidth: totalW, pad: pad, tintColor: tintColor, tone: valueTone
+                    displayText: displayText, totalWidth: totalW, pad: pad, tintColor: tintColor, tone: tone
                 )
             }
             if button.imagePosition != .imageOnly { button.imagePosition = .imageOnly }
@@ -6907,15 +6906,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let hold = awakeHold
         let paused = keepAwakeArmedNotHolding
 
-        let textColor = keepAwakeTintColor(
-            for: hold,
-            paused: paused,
-            appearance: appearance
-        ) ?? NSColor.labelColor
+        let tone = keepAwakeTint(for: hold, paused: paused)
+        let tintColor = tone.map { keepAwakeTintColor(for: $0, appearance: appearance) }
+        let textColor = tintColor ?? NSColor.labelColor
 
-        let img = NSImage(size: imageSize, flipped: false) { [weak self] _ in
-            guard let self else { return false }
-
+        let img = NSImage(size: imageSize, flipped: false) { _ in
             let chartX: CGFloat = 0
             let textX: CGFloat = chartWidth + gap
 
@@ -6928,8 +6923,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
             // Keep-awake underline: when held awake or armed/suspended, illuminate the track below the bars —
             // solid for our own running hold, split for the others.
-            if let barColor = self.keepAwakeTintColor(for: hold, paused: paused, appearance: appearance),
-               let tone = self.keepAwakeTint(for: hold, paused: paused) {
+            if let barColor = tintColor, let tone {
                 barColor.setFill()
                 for rect in Self.keepAwakeBarSegmentRects(
                     minX: plot.minX, y: underlineY, width: plot.width,
@@ -7989,8 +7983,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             Self.keepAwakeBarSegmentRects(
                 minX: 0, y: 0, width: host.bounds.width, height: Tuning.keepAwakeBarThickness, isSplit: $0.isSplit)
         } ?? []
-        let color = keepAwakeTintColor(
-            for: hold, paused: paused, appearance: statusItem.button?.effectiveAppearance)?.cgColor
+        let color = tint.map {
+            keepAwakeTintColor(for: $0, appearance: statusItem.button?.effectiveAppearance).cgColor
+        }
 
         // No implicit position/size/visibility animation — the bar snaps, never slides or fades, on
         // resize and on a solid ↔ split toggle.
@@ -8056,10 +8051,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         effectiveDisplayMode == .gif && !isMonochromeGif
     }
 
-    private func keepAwakeTintColor(
-        for hold: AwakeHold, paused: Bool, appearance: NSAppearance?
-    ) -> NSColor? {
-        guard let tint = keepAwakeTint(for: hold, paused: paused) else { return nil }
+    // Takes the tone, not the hold: callers resolve keepAwakeTint once and derive both colour and
+    // isSplit from it, so the two can never come from different precedence reads.
+    private func keepAwakeTintColor(for tint: KeepAwakeTint, appearance: NSAppearance?) -> NSColor {
         let baseColor: NSColor
         if usesColorBarTint {
             baseColor = activeKeepAwakeColor.color(for: appearance)
