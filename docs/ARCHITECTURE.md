@@ -784,7 +784,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
   +--------------------------------------------------+
   | Stop Keep Awake . 29:58 left                     |  <- first row: state + toggle (§ 7.6)
   | Keep Awake For                                 > |  <- durations, release threshold
-  | Mac held awake - Brave Browser and 1 other       |  <- machine sleep-hold row (§ 7.3), disabled
+  | Mac held awake - Brave Browser and 1 other       |  <- machine sleep-hold row (§ 7.3), not clickable
   |     Brave Browser (display)                      |  <- one indented row per holder, uncapped,
   |     caffeinate (idle)                            |     display-holders first, then alphabetical
   |--------------------------------------------------|
@@ -820,8 +820,10 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 - **`Keep Awake For ▸`** holds the duration/process window selector and, as its last row, the battery
   release threshold.
 - **Who holds this Mac awake is a root answer, not a setting.** Directly under `Keep Awake For ▸`, the
-  disabled machine row (`Mac held awake — …` / `Idle sleep held…` / `Nothing holding sleep`) and one
-  indented, disabled row per holder (§ 7.3). The holder rows are uncapped and sized to
+  non-interactive machine row (`Mac held awake — …` / `Idle sleep held…` / `Nothing holding sleep`) and
+  one indented, non-interactive row per holder (§ 7.3). Both are `action = nil`, `isEnabled = false`, yet
+  render in full `NSColor.labelColor` via `attributedTitle` (`title` kept for accessibility) so they read
+  like sibling menu labels, not dimmed options. The holder rows are uncapped and sized to
   `SleepAssertionMonitor.holders`: `refreshOtherAssertionRows()` retitles rows in place, inserts or
   removes only the count difference right after the machine row, and touches the menu not at all when the
   rendered titles are unchanged. Ordering is `orderedAssertionHolders` — display-holders first, then

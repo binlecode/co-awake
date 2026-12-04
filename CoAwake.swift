@@ -6395,13 +6395,28 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // same two reasons as the countdown row above it: the text ticks while the menu is open so
     // proportional digits would twitch, and accessibility reads only `title` — an attributed-only row is
     // silent to VoiceOver. Anything scripting this menu must address it BY INDEX: this title ticks too.
+    // The row stays non-interactive (no action, isEnabled = false) but renders in full labelColor: an
+    // explicit foregroundColor in attributedTitle overrides AppKit's disabled dimming, so this answer
+    // reads like its sibling labels rather than like a greyed-out option.
     private func refreshMachineAwakeRow() {
         let text = awakeHold.rowText
         machineAwakeItem.title = text
         machineAwakeItem.attributedTitle = NSAttributedString(
             string: text,
-            attributes: [.font: NSFont.monospacedDigitSystemFont(
-                ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular)]
+            attributes: [
+                .font: NSFont.monospacedDigitSystemFont(
+                    ofSize: NSFont.menuFont(ofSize: 0).pointSize, weight: .regular),
+                .foregroundColor: NSColor.labelColor,
+            ]
+        )
+    }
+
+    // Holder rows: same full-labelColor rendering as the machine row above, `title` kept for accessibility.
+    private func setOtherAssertionRowTitle(_ item: NSMenuItem, _ title: String) {
+        item.title = title
+        item.attributedTitle = NSAttributedString(
+            string: title,
+            attributes: [.font: NSFont.menuFont(ofSize: 0), .foregroundColor: NSColor.labelColor]
         )
     }
 
@@ -6422,9 +6437,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         for (index, title) in titles.enumerated() {
             if index < otherAssertionRowItems.count {
                 let item = otherAssertionRowItems[index]
-                if item.title != title { item.title = title }
+                if item.title != title { setOtherAssertionRowTitle(item, title) }
             } else {
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                setOtherAssertionRowTitle(item, title)
                 item.isEnabled = false
                 item.indentationLevel = 1
                 infoMenu.insertItem(item, at: anchor + 1 + index)

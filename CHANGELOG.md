@@ -38,6 +38,17 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [3.3.0] - 2026-12-03
+
+### Changed
+- **Top-level uncapped sleep-assertion rows in full label color.**
+  - Promoted the machine sleep-hold summary row (`Mac held awake — …` / `Idle sleep held…` / `Nothing holding sleep`) and all indented foreign assertion rows directly under `Keep Awake For ▸` in the root menu, removing the 4-row cap (`assertionRowCap`) and the `…and N more` overflow row.
+  - Ordered holder rows display-holders first then alphabetical (matching the machine-state row's attribution), and rendered both the summary and holder rows in full `NSColor.labelColor` while keeping them non-interactive.
+  - `Battery Release Threshold ▸` is now the last row of `Keep Awake For ▸`.
+- **Middle-split bottom track line for non-own holds.**
+  - Across all three display modes (`Runner GIF`, `Trace Chart`, `Live Value`), our own active Keep Awake hold continues to draw a solid horizontal track line (`bar=solid`), while foreign display holds (`45%` alpha) and armed-but-paused holds (`22%` alpha) draw two equal segments separated by a centered `3.0 pt` break (`bar=split`).
+  - Added `bar=solid|split|none` to `CO_AWAKE_LOG_AWAKE=1` output and covered it in `tests/qa.sh` §3e.
+
 ## [3.2.3] - 2026-12-02
 
 ### Fixed
