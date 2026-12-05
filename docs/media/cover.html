@@ -346,6 +346,13 @@
   .mk-zoom-line{position:absolute; left:0; right:0; bottom:0; height:8px; border-radius:2px; z-index:2;
     background:var(--teal-bar); opacity:0; transition:opacity .3s, background .25s, box-shadow .25s}
   .mk-zoom-line.on{opacity:1}
+  /* 3pt split gap × 4 = 12px centered break on the 4× anatomy diagram (foreign 45%, paused 22%). */
+  .mk-zoom-line.foreign{opacity:.45;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 6px),transparent 0 calc(50% + 6px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 6px),transparent 0 calc(50% + 6px),#000 0)}
+  .mk-zoom-line.paused{opacity:.22;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 6px),transparent 0 calc(50% + 6px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 6px),transparent 0 calc(50% + 6px),#000 0)}
   /* callouts. Absolute so they can point at the geometry without disturbing the centred slot. */
   .mk-note{position:absolute; font-family:var(--mono); font-size:9.5px; letter-spacing:.07em;
     text-transform:uppercase; color:rgba(255,255,255,.62); white-space:nowrap; transition:color .3s}
@@ -379,17 +386,53 @@
   .mk-bar-line{position:absolute; left:0; right:0; bottom:0; height:2px; border-radius:1px;
     background:var(--teal-bar); opacity:0; transition:opacity .3s, background .25s}
   .mk-bar-line.on{opacity:1}
+  .mk-bar-line.foreign{opacity:.45;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
+  .mk-bar-line.paused{opacity:.22;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
   .mk-bar .clock{font-variant-numeric:tabular-nums; font-size:12px; opacity:.9; margin-left:9px}
 
-  .mk-foot{display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap}
-  .mk-run{font-family:var(--mono); font-size:11px; letter-spacing:.03em; cursor:pointer;
-    color:rgba(255,255,255,.9); background:rgba(255,255,255,.10); border:1px solid rgba(255,255,255,.22);
-    border-radius:999px; padding:6px 13px; transition:background .18s, color .3s, border-color .3s}
-  .mk-run:hover{background:rgba(255,255,255,.18)}
-  .mk-stage.light .mk-run{color:rgba(0,0,0,.82); background:rgba(0,0,0,.06); border-color:rgba(0,0,0,.18)}
-  .mk-stage.light .mk-run:hover{background:rgba(0,0,0,.12)}
+  /* 3-tier visual key: solid vs mid-broken lines and their exact use cases, always visible on load */
+  .mk-legend{display:flex; flex-direction:column; gap:6px; padding-top:4px;
+    border-top:1px solid rgba(255,255,255,.10); transition:border-color .3s}
+  .mk-stage.light .mk-legend{border-top-color:rgba(0,0,0,.10)}
+  .mk-leg-row{display:grid; grid-template-columns:46px auto 1fr; align-items:center; gap:10px;
+    width:100%; text-align:left; cursor:pointer; background:transparent; border:1px solid transparent;
+    border-radius:8px; padding:6px 8px; font-family:var(--sans); color:rgba(255,255,255,.78);
+    transition:background .18s, border-color .18s, color .3s}
+  .mk-leg-row:hover{background:rgba(255,255,255,.06)}
+  .mk-leg-row[aria-pressed="true"]{background:rgba(255,255,255,.09); border-color:rgba(255,255,255,.22)}
+  .mk-stage.light .mk-leg-row{color:rgba(0,0,0,.76)}
+  .mk-stage.light .mk-leg-row:hover{background:rgba(0,0,0,.05)}
+  .mk-stage.light .mk-leg-row[aria-pressed="true"]{background:rgba(0,0,0,.08); border-color:rgba(0,0,0,.20)}
+  .mk-leg-row:focus-visible{outline:2px solid var(--lantern); outline-offset:1px}
+  .mk-leg-bar{display:block; width:46px; height:3px; border-radius:1.5px; background:var(--teal-bar)}
+  .mk-leg-bar.foreign{opacity:.45;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 2.5px),transparent 0 calc(50% + 2.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 2.5px),transparent 0 calc(50% + 2.5px),#000 0)}
+  .mk-leg-bar.paused{opacity:.22;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 2.5px),transparent 0 calc(50% + 2.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 2.5px),transparent 0 calc(50% + 2.5px),#000 0)}
+  .mk-leg-tag{font-family:var(--mono); font-size:10px; letter-spacing:.03em; white-space:nowrap;
+    color:rgba(255,255,255,.92); transition:color .3s}
+  .mk-stage.light .mk-leg-tag{color:rgba(0,0,0,.86)}
+  .mk-leg-desc{font-size:11.5px; line-height:1.35; color:rgba(255,255,255,.64); transition:color .3s}
+  .mk-stage.light .mk-leg-desc{color:rgba(0,0,0,.62)}
+
+  .mk-foot{display:flex; flex-direction:column; gap:8px}
+  .mk-states{display:flex; align-items:center; gap:6px; flex-wrap:wrap}
+  .mk-run{font-family:var(--mono); font-size:10.5px; letter-spacing:.03em; cursor:pointer;
+    color:rgba(255,255,255,.78); background:rgba(255,255,255,.07); border:1px solid rgba(255,255,255,.16);
+    border-radius:999px; padding:5px 11px; transition:background .18s, color .3s, border-color .3s}
+  .mk-run:hover{background:rgba(255,255,255,.15); color:rgba(255,255,255,.95)}
+  .mk-run[aria-pressed="true"]{color:#fff; background:rgba(255,255,255,.18); border-color:rgba(255,255,255,.42)}
+  .mk-stage.light .mk-run{color:rgba(0,0,0,.72); background:rgba(0,0,0,.05); border-color:rgba(0,0,0,.15)}
+  .mk-stage.light .mk-run:hover{background:rgba(0,0,0,.10); color:rgba(0,0,0,.9)}
+  .mk-stage.light .mk-run[aria-pressed="true"]{color:#000; background:rgba(0,0,0,.14); border-color:rgba(0,0,0,.38)}
   .mk-run:focus-visible{outline:2px solid var(--lantern); outline-offset:2px}
-  .mk-cap{font-family:var(--mono); font-size:10.5px; letter-spacing:.05em; color:rgba(255,255,255,.6);
+  .mk-cap{font-family:var(--mono); font-size:10.5px; letter-spacing:.04em; color:rgba(255,255,255,.6);
     transition:color .3s}
   .mk-stage.light .mk-cap{color:rgba(0,0,0,.55)}
 
@@ -469,11 +512,12 @@
     background:var(--teal-bar); box-shadow:0 0 6px var(--teal-glow);
     opacity:0; transition:opacity .3s, background .25s, box-shadow .25s}
   .awake-line.on{opacity:1}
-  /* Armed, but a condition has released the hold — the R7 tone. Dim rather than absent, or the demo
-     reproduces the very bug the app fixed: suspended looking exactly like Off. The glow is dropped
-     with it (set inline by JS), since a glowing faint line reads as lit, not paused. Broken in the
-     middle like the app's (Tuning.keepAwakeBarSplitGap, 3pt): only a running hold of ours is solid. */
-  .awake-line.paused{opacity:.3;
+  /* Foreign display hold (45% alpha) and armed-but-suspended (22% alpha, R7): both drop the glow and
+     break in the middle (Tuning.keepAwakeBarSplitGap, 3pt) so only our own running hold is solid. */
+  .awake-line.foreign{opacity:.45;
+    -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
+    mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
+  .awake-line.paused{opacity:.22;
     -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
     mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
   /* the line's tint is set inline by JS from the selected swatch (5 colors) */
@@ -846,7 +890,7 @@
             <span class="mk-measure" aria-hidden="true"></span>
           </div>
           <span class="mk-note thick">2pt · bottom edge</span>
-          <span class="mk-note span">full item width</span>
+          <span class="mk-note span" id="mkSpanNote">3pt center break · other process</span>
         </div>
 
         <!-- 2. true scale: single status item + inline countdown on a real bar -->
@@ -862,9 +906,33 @@
           <span class="clock">Wed 2:14</span>
         </div>
 
+        <!-- 3. 3-tier visual key: solid vs mid-broken lines and the use cases they distinguish -->
+        <div class="mk-legend" aria-label="Track-line states and use cases">
+          <button class="mk-leg-row" type="button" data-mk-state="own" aria-pressed="false">
+            <span class="mk-leg-bar own" aria-hidden="true"></span>
+            <span class="mk-leg-tag">solid · 100%</span>
+            <span class="mk-leg-desc">this app holding — Stop Keep Awake releases it</span>
+          </button>
+          <button class="mk-leg-row" type="button" data-mk-state="foreign" aria-pressed="true">
+            <span class="mk-leg-bar foreign" aria-hidden="true"></span>
+            <span class="mk-leg-tag">split · 45%</span>
+            <span class="mk-leg-desc">other process holding (browser video, Zoom, caffeinate) — Stop won’t release it</span>
+          </button>
+          <button class="mk-leg-row" type="button" data-mk-state="paused" aria-pressed="false">
+            <span class="mk-leg-bar paused" aria-hidden="true"></span>
+            <span class="mk-leg-tag">split · 22%</span>
+            <span class="mk-leg-desc">armed, paused by battery threshold or heat — resumes when clear</span>
+          </button>
+        </div>
+
         <div class="mk-foot">
-          <button class="mk-run" id="mkRun" type="button" aria-pressed="false">keep awake: off</button>
-          <span class="mk-cap" id="mkCap">both marks are absent — the label uses the bar's own color</span>
+          <div class="mk-states" role="group" aria-label="Preview indicator state">
+            <button class="mk-run" type="button" data-mk-state="off" aria-pressed="false">off</button>
+            <button class="mk-run" type="button" data-mk-state="own" aria-pressed="false">this app</button>
+            <button class="mk-run" type="button" data-mk-state="foreign" aria-pressed="true">other app</button>
+            <button class="mk-run" type="button" data-mk-state="paused" aria-pressed="false">paused</button>
+          </div>
+          <span class="mk-cap" id="mkCap">faded &amp; broken in the middle — another app holds display sleep</span>
         </div>
       </div>
     </div>
@@ -979,10 +1047,11 @@
           <button class="dur" type="button" data-secs="14400" aria-pressed="false">4h</button>
           <button class="dur" type="button" data-secs="28800" aria-pressed="false">8h</button>
         </div>
-        <div class="awake-conditions" aria-label="Simulate an auto-disengage condition">
+        <div class="awake-conditions" aria-label="Simulate an auto-disengage condition or external hold">
           <span>try a condition →</span>
           <button class="cond" type="button" data-cond="battery" aria-pressed="false">battery ≤ 20% (default)</button>
           <button class="cond" type="button" data-cond="thermal" aria-pressed="false">serious thermal</button>
+          <button class="cond" type="button" data-cond="foreign" aria-pressed="false">other app (video / caffeinate)</button>
         </div>
       </div>
     </div>
@@ -1155,7 +1224,7 @@
     mauve:{c:'#B3A6C4',lt:'#7E7191',g:'rgba(179,166,196,.5)',n:'Mauve'},
     sage:{c:'#93B583',lt:'#64855A',g:'rgba(147,181,131,.5)',n:'Sage'}
   };
-  var active={battery:false,thermal:false};
+  var active={battery:false,thermal:false,foreign:false};
   var reasons={battery:'battery ≤ 20%',thermal:'serious thermal'};
   function firstActive(){ if(active.battery)return 'battery';
     if(active.thermal)return 'thermal'; return null; }
@@ -1198,24 +1267,35 @@
   function renderAwake(){
     var cause=firstActive();
     var running=enabled && !cause;
+    var foreign=!running && active.foreign;
+    var paused=enabled && !running && !foreign;
     awToggle.setAttribute('aria-checked',enabled?'true':'false');
-    // Three tones, mirroring keepAwakeTint in the app: solid while holding, faint and split while armed
-    // but suspended, hidden when off. The faint one is the whole point — see .awake-line.paused.
+    // Three tones + two shapes, mirroring KeepAwakeTint in the app:
+    //   own running → solid 100%
+    //   foreign display hold (outranks our own pause) → split 45%
+    //   armed, suspended → split 22%
+    //   none → hidden
     if(awLine){ var b=BAR[color]||BAR.teal;
       awLine.classList.toggle('on',running);
-      awLine.classList.toggle('paused',enabled && !running);
+      awLine.classList.toggle('foreign',foreign);
+      awLine.classList.toggle('paused',paused);
       awLine.style.background=b.c; awLine.style.boxShadow=running?('0 0 6px '+b.g):'none'; }
-    if(!enabled){
-      awState.textContent='off · caffeinate not running';
-      if(awCaption) awCaption.textContent='toggle it — the track line is the “ground it runs on”';
-    } else if(running){
+    if(running){
       awState.textContent='holding awake · caffeinate -di'+(windowSecs?' -t '+windowSecs:'')+' -w <pid>';
       if(awCaption) awCaption.textContent=windowSecs
-        ? '● holding awake until the window ends'
-        : '● holding the Mac awake';
-    } else {
+        ? '● holding awake until the window ends — solid line'
+        : '● holding the Mac awake — solid line (Stop releases it)';
+    } else if(foreign){
+      awState.textContent=enabled
+        ? 'paused ('+reasons[cause]+') · Mac held awake — Brave Browser (external)'
+        : 'off · Mac held awake — Brave Browser (external display lock)';
+      if(awCaption) awCaption.textContent='faded & broken in the middle — another app holds display sleep (Stop won’t release it)';
+    } else if(paused){
       awState.textContent='paused · '+reasons[cause]+' · re-engages when clear';
-      if(awCaption) awCaption.textContent='auto-disengaged — the line dims, it doesn’t vanish';
+      if(awCaption) awCaption.textContent='auto-disengaged — faint & broken in the middle, resumes when clear';
+    } else {
+      awState.textContent='off · caffeinate not running';
+      if(awCaption) awCaption.textContent='toggle it — or simulate another app holding the display';
     }
     // The countdown shows whenever a window is armed — including while a condition has it suspended,
     // since the deadline is wall-clock and a resume respawns with only the time that's left.
@@ -1267,24 +1347,50 @@
   renderAwake();
 
   // ---- §mark: the track line + the color-matched label, as one indicator ----------------------
-  // Deliberately a plain on/off here rather than §awake's full intent-vs-running machinery: this
-  // section is about what the two marks LOOK like, so the only variable worth exposing is whether
-  // caffeinate is up. (The suspend case — both marks dropping together — is demoed in §awake.)
+  // Exposes all 4 KeepAwakeTint states (off / own / foreign / paused) at both 4× detail and true scale
+  // so the 3pt center break (12px at 4×) and its exact use cases read visually without needing a Mac
+  // currently held by another process.
   var mkStage=document.getElementById('mkStage');
   var mkZoomLine=document.getElementById('mkZoomLine');
   var mkBarLine=document.getElementById('mkBarLine');
   var mkLabel=document.getElementById('mkLabel');
-  var mkRun=document.getElementById('mkRun');
+  var mkSpanNote=document.getElementById('mkSpanNote');
   var mkCap=document.getElementById('mkCap');
   var mkTone=document.getElementById('mkTone');
   var mkArt=[document.getElementById('mkZoomArt'),document.getElementById('mkBarArt')];
+  var mkStateBtns=document.querySelectorAll('#mkStage [data-mk-state]');
+  var mkLegBars=document.querySelectorAll('#mkStage .mk-leg-bar');
   var appBtns=document.querySelectorAll('.mk-appearance .app-btn');
-  var mkAwake=false, mkAppearance='dark';
+  var mkState='foreign', mkAppearance='dark';
+
+  var MK_COPY={
+    off:{
+      span:'full item width',
+      cap:'both marks are absent — nothing holds display sleep, label uses bar color',
+      labelAlpha:0
+    },
+    own:{
+      span:'full item width · solid (100%)',
+      cap:'solid line + tinted countdown — this app holds sleep, Stop Keep Awake releases it',
+      labelAlpha:1
+    },
+    foreign:{
+      span:'3pt center break · other process (45%)',
+      cap:'faded & broken in the middle — another app (browser video, Zoom, caffeinate) holds display sleep',
+      labelAlpha:.45
+    },
+    paused:{
+      span:'3pt center break · paused (22%)',
+      cap:'fainter & broken in the middle — armed, suspended by battery or heat, resumes when clear',
+      labelAlpha:.22
+    }
+  };
 
   function renderMark(){
     if(!mkStage) return;
     var b=BAR[color]||BAR.teal;
     var tone=mkAppearance==='dark'?b.c:b.lt;
+    var copy=MK_COPY[mkState]||MK_COPY.off;
     mkStage.classList.toggle('light',mkAppearance==='light');
     // Swap to the black silhouette on a light bar — the white one is invisible there, which is the
     // whole reason every preset ships in both. The tints have two tones for the same reason.
@@ -1293,26 +1399,38 @@
       if(mkArt[m] && !mkArt[m].src.endsWith(art.slice(2))) mkArt[m].setAttribute('src',art);
     }
     if(mkTone) mkTone.textContent=b.n+' · '+tone.toUpperCase();
+    for(var lb=0;lb<mkLegBars.length;lb++){ mkLegBars[lb].style.background=tone; }
     if(mkZoomLine){
-      mkZoomLine.classList.toggle('on',mkAwake);
+      mkZoomLine.classList.toggle('on',mkState==='own');
+      mkZoomLine.classList.toggle('foreign',mkState==='foreign');
+      mkZoomLine.classList.toggle('paused',mkState==='paused');
       mkZoomLine.style.background=tone;
-      // The real bar has no glow — it's a flat 2pt fill. Keep a faint one only at 4×, where the
-      // magnification would otherwise read as a hard printed rule rather than a screen pixel.
-      mkZoomLine.style.boxShadow=mkAwake?'0 0 10px '+b.g:'none';
+      // The real bar has no glow — it's a flat 2pt fill. Keep a faint one only at 4× when solid.
+      mkZoomLine.style.boxShadow=mkState==='own'?'0 0 10px '+b.g:'none';
     }
-    if(mkBarLine){ mkBarLine.classList.toggle('on',mkAwake); mkBarLine.style.background=tone; }
-    // Running: the label wears the tint. Off: clear it, so the text falls back to inheriting the
-    // bar's own color — which is what tracks appearance, exactly like the app's plain `title =`.
-    if(mkLabel) mkLabel.style.color=mkAwake?tone:'';
-    if(mkRun){
-      mkRun.textContent='keep awake: '+(mkAwake?'on':'off');
-      mkRun.setAttribute('aria-pressed',mkAwake?'true':'false');
+    if(mkBarLine){
+      mkBarLine.classList.toggle('on',mkState==='own');
+      mkBarLine.classList.toggle('foreign',mkState==='foreign');
+      mkBarLine.classList.toggle('paused',mkState==='paused');
+      mkBarLine.style.background=tone;
     }
-    if(mkCap) mkCap.textContent=mkAwake
-      ? 'one tint, two marks — the line and the label, together'
-      : 'both marks are absent — the label uses the bar’s own color';
+    if(mkLabel){
+      mkLabel.style.color=copy.labelAlpha>0?tone:'';
+      mkLabel.style.opacity=copy.labelAlpha>0?String(copy.labelAlpha):'';
+    }
+    if(mkSpanNote) mkSpanNote.textContent=copy.span;
+    if(mkCap) mkCap.textContent=copy.cap;
+    for(var s0=0;s0<mkStateBtns.length;s0++){
+      mkStateBtns[s0].setAttribute('aria-pressed',
+        mkStateBtns[s0].getAttribute('data-mk-state')===mkState?'true':'false');
+    }
   }
-  if(mkRun) mkRun.addEventListener('click',function(){ mkAwake=!mkAwake; renderMark(); });
+  for(var s1=0;s1<mkStateBtns.length;s1++){
+    mkStateBtns[s1].addEventListener('click',function(){
+      mkState=this.getAttribute('data-mk-state');
+      renderMark();
+    });
+  }
   for(var a=0;a<appBtns.length;a++){
     appBtns[a].addEventListener('click',function(){
       mkAppearance=this.getAttribute('data-appearance');
