@@ -38,6 +38,11 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [3.3.1] - 2026-12-05
+
+### Fixed
+- Removed the ineffective `NSColor.labelColor` `attributedTitle` override on the disabled sleep-assertion menu rows (`machineAwakeItem` and foreign holder rows) and its `setOtherAssertionRowTitle` helper; AppKit dims disabled `NSMenuItem`s regardless of `NSColor.labelColor`. Kept monospaced digits on `machineAwakeItem` for countdown stability, and synced `docs/ARCHITECTURE.md` and `docs/media/cover.html` to actual disabled-row rendering.
+
 ## [3.3.0] - 2026-12-03
 
 ### Changed
