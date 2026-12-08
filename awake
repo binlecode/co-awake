@@ -103,7 +103,17 @@ main() {
       if [[ -x "$swift_bin" ]]; then
         exec_binary "$@"
       fi
-      print -u2 "$APP_CMD_NAME: \`$var\` is retired; see --help for the current CO_AWAKE_* environment variables."
+      # No binary yet: name the replacement from the binary's own retiredEnvironment table (its one
+      # home), without compiling first; a name the table lacks gets the binary's generic refusal.
+      local hint=""
+      if [[ -r "$swift_src" ]]; then
+        hint="$(sed -n "s/^ *\"${var}\": \"\(.*\)\",\$/\1/p" "$swift_src")"
+      fi
+      if [[ -n "$hint" ]]; then
+        print -u2 "$APP_CMD_NAME: $hint. Run with --help for the current CO_AWAKE_* environment variables."
+      else
+        print -u2 "$APP_CMD_NAME: \`$var\` is retired; see --help for the current CO_AWAKE_* environment variables."
+      fi
       exit 1
     fi
   done
