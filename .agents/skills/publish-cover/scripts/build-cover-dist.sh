@@ -65,7 +65,7 @@ fi
 
 echo
 if [ "$fail" -eq 0 ]; then
-  echo "AUDIT: ALL PASS. Deploy with (env -u is required — see SKILL.md §2):"
+  echo "AUDIT: ALL PASS. Deploy only after the Master confirms this deploy (SKILL.md), with (env -u is required — see SKILL.md §2):"
   echo "  env -u CLOUDFLARE_API_TOKEN npx wrangler pages deploy $DIST --project-name=co-awake --commit-dirty=true"
 else
   echo "AUDIT: FAIL — fix the above before deploying."

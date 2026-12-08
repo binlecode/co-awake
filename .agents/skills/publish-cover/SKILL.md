@@ -57,6 +57,7 @@ with an API Token. Unset the CLOUDFLARE_API_TOKEN..."). Confirm the right creds 
 
 ```bash
 env -u CLOUDFLARE_API_TOKEN npx wrangler whoami    # expect: "logged in with an OAuth Token" + an account row
+# deploy: only after the Master confirms this one deploy
 env -u CLOUDFLARE_API_TOKEN npx wrangler pages deploy tmp/cover-dist --project-name=co-awake --commit-dirty=true
 ```
 
