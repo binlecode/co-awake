@@ -59,11 +59,11 @@ aspect, so full-canvas frames are fine. To confirm a change:
    magick tmp/edge.png -filter point -resize 600% tmp/edge-zoom.png   # magnify to see the stairs
    ```
    Read `tmp/edge-zoom.png` — smooth = grey anti-aliased transition pixels; jagged = hard blocky steps.
-2. **Design page**: `docs/cover.html` embeds the preset GIFs directly (`../gifs/*.gif`), so regenerating
+2. **Design page**: `docs/media/cover.html` embeds the preset GIFs directly (`../gifs/*.gif`), so regenerating
    a GIF in place updates the page — no rebuild needed to see it locally. Hand it to the owner to eyeball;
    appearance is theirs to judge, not something to headless-render or screenshot and grade yourself:
    ```bash
-   open docs/cover.html
+   open docs/media/cover.html
    ```
 3. **In the app**: `CO_AWAKE_EXIT_AFTER=5 ./awake --preset horse-white --foreground`.
 

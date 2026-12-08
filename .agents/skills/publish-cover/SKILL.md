@@ -1,11 +1,11 @@
 ---
 name: publish-cover
-description: Publish or redeploy the marketing/design cover page (docs/cover.html) to Cloudflare Pages as <project>.pages.dev. Use when asked to publish, redeploy, or update the cover / landing / web page, or after cutting a release when the cover's version badge or embedded GIFs changed. Builds + audits the deploy bundle and deploys it, all automatically — wrangler runs on stored OAuth creds, but every wrangler line needs `env -u CLOUDFLARE_API_TOKEN` (see §2). If auth is expired, immediately launches `wrangler login` in background and opens the OAuth page in browser.
+description: Publish or redeploy the marketing/design cover page (docs/media/cover.html) to Cloudflare Pages as <project>.pages.dev. Use when asked to publish, redeploy, or update the cover / landing / web page, or after cutting a release when the cover's version badge or embedded GIFs changed. Builds + audits the deploy bundle automatically; the deploy itself runs only after the Master confirms it in this session (ADLC.md §1). Every wrangler line needs `env -u CLOUDFLARE_API_TOKEN` (see §2).
 ---
 
 # Publish the web cover
 
-Publishes `docs/cover.html` (the marketing/design cover page) to the public web as a **curated
+Publishes `docs/media/cover.html` (the marketing/design cover page) to the public web as a **curated
 subset** of the repo — just the cover page and the GIFs it references, served as its own clean site
 root. Deployed to **Cloudflare Pages** as `<project>.pages.dev` via `wrangler` **direct upload** (we
 hand Cloudflare a built folder — no repo access, no build step of its own).
@@ -15,11 +15,10 @@ Live URL: `https://awake.binlecode.com` (custom domain on `co-awake.pages.dev`).
 ## What I can and can't do
 
 - **Build + audit the bundle: automated** — run `scripts/build-cover-dist.sh` (below). Safe, deterministic.
-- **Deploy: automated end-to-end** — stored OAuth creds (§2) deploy non-interactively. If `whoami`
-  shows creds are expired or missing, **immediately open the login page**: launch
-  `env -u CLOUDFLARE_API_TOKEN npx wrangler login` in a background job (`run_in_background: true`),
-  read the auth URL from `job_output`, and open it in the default browser (`open "<url>"`). As soon
-  as the background job completes with `exit 0`, proceed straight to deployment.
+- **Deploy: only after the Master confirms it in this session** — a deploy publishes to the public
+  web, an outward action the Master decides (`ADLC.md` §1). Show the audit result and the version
+  badge, ask, and wait; a confirmation covers one deploy. Once confirmed, stored OAuth creds (§2)
+  deploy non-interactively.
 
 ## 0. Decision gate (read first)
 
@@ -70,8 +69,7 @@ If `whoami` reports that the token has expired (`Not logged in. Your auth token 
    Read `job_output` to obtain the OAuth URL, and immediately execute `open "<auth_url>"` so the user's browser opens the Cloudflare authorization page without delay.
 3. **Wait for login completion**:
    When the user completes authorization in the browser, the background job settles with `exit 0` (`Successfully logged in`), storing the fresh token to `~/Library/Preferences/.wrangler/config/default.toml`.
-4. **Deploy immediately**:
-   Proceed directly to:
+4. **Deploy** (the Master already confirmed this deploy, per the gate above):
    ```bash
    env -u CLOUDFLARE_API_TOKEN npx wrangler pages deploy tmp/cover-dist --project-name=co-awake --commit-dirty=true
    ```
@@ -127,7 +125,7 @@ the command that answers it: it prints Environment, Branch, and the source commi
 
 ## Notes
 
-- **Snapshot, not live.** Editing `docs/cover.html` or a GIF does nothing to the live page until you
+- **Snapshot, not live.** Editing `docs/media/cover.html` or a GIF does nothing to the live page until you
   rebuild (§1) + redeploy (§2). This is deliberate — the cover is a hand-curated snapshot, not a doc
   site that redeploys on every commit. (Hence direct upload over a GitHub-Pages / CF-Git integration.)
 - **Independent surfaces.** The app reads the on-disk `gifs/`, and a Claude-hosted artifact bakes GIFs

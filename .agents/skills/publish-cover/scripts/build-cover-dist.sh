@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# build-cover-dist.sh — assemble + audit the Cloudflare Pages deploy bundle for docs/cover.html.
+# build-cover-dist.sh — assemble + audit the Cloudflare Pages deploy bundle for docs/media/cover.html.
 #
 # Produces a throwaway tmp/cover-dist/ (page -> index.html, only the GIFs the cover references beside
 # it, ../gifs/ rewritten to gifs/) and self-scores the pre-publish audit: path rewrite, no secrets /
@@ -19,8 +19,7 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../../../.." && pwd)
 cd "$ROOT"
 
-COVER=docs/cover.html
-[ -f "$COVER" ] || COVER=docs/media/cover.html
+COVER=docs/media/cover.html
 DIST=tmp/cover-dist
 fail=0
 
