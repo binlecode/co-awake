@@ -38,6 +38,14 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [3.3.2] - 2026-12-09
+
+### Fixed
+- The launcher names the replacement when it refuses a retired `CO_AWARENESS_*` variable even before a binary is built (a fresh checkout or worktree), reading the hint from the binary's own retired-variable table; previously it named only the retired variable, and `tests/qa.sh --core` was red there.
+
+### Changed
+- `publish-cover` builds and audits the cover bundle automatically but deploys only after the owner confirms that deploy; the cover page is `docs/media/cover.html`, and the build script no longer falls back silently between two paths.
+
 ## [3.3.1] - 2026-12-05
 
 ### Fixed
