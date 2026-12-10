@@ -42,11 +42,10 @@ scripts/smooth-gif.sh gifs/foo-white.gif gifs/foo-white.gif 400%
 ```
 
 ### Add a brand-new built-in preset
-Do the asset work above, then follow the 4-step checklist in the project `CLAUDE.md`
-("Adding a new built-in preset"): add the GIF to `gifs/`, add an entry to `gifs/presets.json`
-(`{key, menuTitle, file, slotScale, speed}`), add a `print_help` line in `awake`, and
-update `README.md` (file list, preset command list, speed-range table). The Swift code needs no edit —
-presets are pure data.
+Do the asset work above, then add the GIF to `gifs/` and one entry to `gifs/presets.json`
+(`{key, menuTitle, file, speed: {min, max}}`). `awake presets`, the help and the menu all read the
+manifest, so neither `CoAwake.swift` nor `awake` needs an edit (`README.md` "Built-in presets");
+update that README paragraph only if the preset names it lists change.
 
 ## Verify
 
