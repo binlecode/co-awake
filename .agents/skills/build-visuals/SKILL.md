@@ -43,8 +43,8 @@ scripts/smooth-gif.sh gifs/foo-white.gif gifs/foo-white.gif 400%
 
 ### Add a brand-new built-in preset
 Do the asset work above, then add the GIF to `gifs/` and one entry to `gifs/presets.json`
-(`{key, menuTitle, file, speed: {min, max}}`). `awake presets`, the help and the menu all read the
-manifest, so neither `CoAwake.swift` nor `awake` needs an edit (`README.md` "Built-in presets");
+(`{key, menuTitle, file, speed: {min, max}}`). `awake presets` and the menu read the manifest
+(the help names no preset), so neither `CoAwake.swift` nor `awake` needs an edit (`README.md` "Built-in presets");
 update that README paragraph only if the preset names it lists change.
 
 ## Verify
