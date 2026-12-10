@@ -792,13 +792,13 @@ echo "  settings persistence: passes=$pass fails=$fail"; total_fail=$((total_fai
 
 # --- §3d Other sleep assertions [gui] --------------------------------------
 # The read side of sleep (R13): which OTHER processes hold a sleep assertion. Asserted through
-# CO_AWAKE_LOG_ASSERTIONS=1, which prints the FILTERED, post-hysteresis list each tick — the
+# CO_AWAKE_LOG_ASSERTIONS=1, which prints the FILTERED list (the latest sample, nothing retained) each tick — the
 # LOG_SLOTS trick, and for the same reason: it needs no TCC grant, while the rows themselves are only
 # reachable via menu-dump (Accessibility) or a screenshot (Screen Recording). What the rows LOOK like
 # stays a manual check; what the app decided is asserted here.
 #
 # tests/hold-assertion.swift is the fixture: it holds a real assertion under a unique process name, so
-# detection and the retention window don't depend on whether this machine happens to have a stray
+# detection and the clear-on-release timing don't depend on whether this machine happens to have a stray
 # caffeinate. No injection hook exists and none should be added — a real holder is one binary away.
 section "§3d other sleep assertions [gui — needs WindowServer]"
 pass=0; fail=0
@@ -840,20 +840,19 @@ else
   ak "nothing excluded when this app holds no assertion (own=0)" \
      "$(echo "$out" | grep -qE ' own=0( |$)' && echo 1 || echo 0)" "got: $out"
 
-  # 4. Hysteresis: a holder retained across a gap, and bounded. Both halves matter — a renewal loop
-  # (`caffeinate -i -t 300` on repeat) gaps between assertions and would otherwise blink, while a
-  # retention that never expires would leave a finished job listed forever. The fixture holds for 2s and
-  # the run is long enough to see it clear (retention is 8s).
+  # 4. Real time: the list is the latest sample, nothing retained. The fixture holds for 2s; it is listed
+  # while it holds, and gone by the first tick after it released (~4s). The run ends at ~7s, so the last
+  # two ticks must be clear — a retention window (the old 8s hysteresis) would still list it there.
   "$PROBE" 2 & probe_pid=$!
   out=$(CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" \
-        CO_AWAKE_EXIT_AFTER=11 $BIN 2>&1 | grep '^ASSERTIONS')
+        CO_AWAKE_EXIT_AFTER=7 $BIN 2>&1 | grep '^ASSERTIONS')
   wait $probe_pid 2>/dev/null
   seen=$(echo "$out" | grep -c 'assert-probe')
-  ak "retained across a renewal gap (listed in $seen ticks after a 2s hold)" \
-     "$([ "${seen:-0}" -ge 3 ] && echo 1 || echo 0)" "raw:\n$out"
-  ak "retention is bounded — the holder clears once it is gone" \
-     "$(echo "$out" | tail -1 | grep -q 'assert-probe' && echo 0 || echo 1)" \
-     "last: $(echo "$out" | tail -1)"
+  ak "listed while it holds (listed in $seen ticks during a 2s hold)" \
+     "$([ "${seen:-0}" -ge 1 ] && echo 1 || echo 0)" "raw:\n$out"
+  ak "cleared by the next tick after release — nothing retained" \
+     "$(echo "$out" | tail -2 | grep -q 'assert-probe' && echo 0 || echo 1)" \
+     "last two:\n$(echo "$out" | tail -2)"
 fi
 rm -f "$PROBE" "$AS"
 echo "  other sleep assertions: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
@@ -915,7 +914,7 @@ else
   fi
   wait $probe_pid 2>/dev/null
 
-  # 3. It clears when the holder goes away — the retention window bounds this, same as §3d case 4.
+  # 3. It clears when the holder goes away — nothing is retained past the latest sample, same as §3d case 4.
   out=$(awake 5)
   mk "the holder clears from the row once it is gone" \
      "$(echo "$out" | tail -1 | grep -q 'assert-probe' && echo 0 || echo 1)" \
@@ -1264,6 +1263,17 @@ CO_AWAKE_EXIT_AFTER=4 $BIN --no-update-check --preset horse-black >/dev/null 2>&
 sleep 0.05; $BIN --display value >/dev/null 2>&1; sleep 2
 sk "a forward into a booting instance is applied, and it survives" \
    "$(kill -0 $app 2>/dev/null && [ "$(setting settings.displayMode)" = value ] && echo 1 || echo 0)" "displayMode=$(setting settings.displayMode)"
+wait $app
+# An --extra instance never drains the spool, so it must never be picked as the target: with only an
+# extra up there is nobody resident, and the forward-only run says so (exit 3) instead of reporting
+# `forwarded` for a request nobody will apply. Nothing is spooled, and the extra is left running.
+rm -rf "$SK"; mkdir -p "$SK"
+CO_AWAKE_EXIT_AFTER=5 $BIN --extra --no-update-check >/dev/null 2>&1 & app=$!
+sleep 2
+CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; rc=$?
+spool=$(ls -A "$SK/intents" 2>/dev/null)
+sk "an --extra instance is not a forward target (forward-only exits 3, nothing spooled)" \
+   "$([ "$rc" = 3 ] && [ -z "$spool" ] && kill -0 $app 2>/dev/null && echo 1 || echo 0)" "rc=$rc spool=$spool"
 wait $app
 unset CO_AWAKE_STATE_FILE CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"

@@ -14,7 +14,7 @@
 // Why hold one here instead of just running `caffeinate -i -t N`? Because a row is keyed on owner+type,
 // and any machine may already have a caffeinate holding one (an agent's renewal loop, another user's
 // co-awake, the developer's own instance) — so a `caffeinate` row proves nothing about
-// detection, and its presence after expiry proves nothing about the retention window. This binary's name
+// detection, and its presence after expiry proves nothing about clearing on release. This binary's name
 // is its own row, so both become deterministic. It also exercises the real API rather than a mock of it.
 //
 // It deliberately does NOT count assertions from outside for comparison: doing that to check the app

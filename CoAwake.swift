@@ -597,12 +597,6 @@ private enum Tuning {
         "NoDisplaySleepAssertion",
     ]
 
-    // Hysteresis. A renewal loop (`caffeinate -i -t 300` on repeat) GAPS between assertions, so a bare
-    // per-tick read flickers the row in and out. Keep a holder listed this long after it stops appearing
-    // — four 2s ticks, comfortably over a respawn gap and short enough that a finished job clears while
-    // the user is still looking.
-    static let assertionRetentionSeconds: Double = 8.0
-
     // Keep-awake track line tints — a warm/cool pairing (design POC). Each option carries two tones
     // so the 2pt line holds contrast on both menu-bar appearances: lighter on a dark bar, deeper on a
     // light one (the bestMatch lives in KeepAwakeColor.color(for:)). "Dusty Teal" is the default —
@@ -1050,8 +1044,36 @@ private enum ProcessProbe {
     // The same search with the opposite tie-break, for the forward target of `start`: the menu-bar
     // instance has been up since before any transient process of the same binary (a concurrent
     // `status`, `snapshot`, or another `start` about to forward), so oldest is the resident one.
-    static func oldestMatch(_ needle: String) -> (pid: pid_t, name: String)? {
-        bestMatch(needle, newest: false)
+    // `skipping` drops candidates before the tie-break, so an excluded older process can't shadow
+    // the one that should win.
+    static func oldestMatch(
+        _ needle: String, skipping skip: (pid_t) -> Bool = { _ in false }
+    ) -> (pid: pid_t, name: String)? {
+        bestMatch(needle, newest: false, skip: skip)
+    }
+
+    // A process's argv (argv[0] first), from KERN_PROCARGS2 — unprivileged for the caller's own
+    // processes, which is all the uid-scoped search ever hands it. Layout: Int32 argc, the exec path,
+    // NUL padding, then argc NUL-terminated strings. nil when the process is gone or unreadable.
+    static func arguments(of pid: pid_t) -> [String]? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        let header = MemoryLayout<Int32>.size
+        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > header else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0, size > header else { return nil }
+        let argc = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+        var index = header
+        while index < size && buffer[index] != 0 { index += 1 }   // exec path
+        while index < size && buffer[index] == 0 { index += 1 }   // padding
+        var args: [String] = []
+        while args.count < argc && index < size {
+            let start = index
+            while index < size && buffer[index] != 0 { index += 1 }
+            args.append(String(decoding: buffer[start..<index], as: UTF8.self))
+            index += 1
+        }
+        return args
     }
 
     // When `pid` started, from its kinfo_proc; nil if it is gone. Lets a pending intent be dated
@@ -1066,7 +1088,9 @@ private enum ProcessProbe {
         return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
     }
 
-    private static func bestMatch(_ needle: String, newest: Bool) -> (pid: pid_t, name: String)? {
+    private static func bestMatch(
+        _ needle: String, newest: Bool, skip: (pid_t) -> Bool = { _ in false }
+    ) -> (pid: pid_t, name: String)? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
         var size = 0
         guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
@@ -1089,6 +1113,7 @@ private enum ProcessProbe {
             let full = name(of: pid) ?? short
             guard full.range(of: needle, options: .caseInsensitive) != nil
                     || short.range(of: needle, options: .caseInsensitive) != nil else { continue }
+            if skip(pid) { continue }
             let started = entry.kp_proc.p_starttime
             if let best {
                 let kept = (best.started.tv_sec, best.started.tv_usec)
@@ -1709,10 +1734,18 @@ private struct Config {
 // applies it through the same setters the menu uses and persists it; this side never writes
 // `state.json`, so the single-writer model stands.
 private enum IntentForwarder {
+    // An instance launched with `--extra` is never the resident: it installs no SIGUSR1 handler and
+    // never drains the spool (both belong to the single writer), so a forward to it would print
+    // `forwarded` and be silently dropped. Skipping it means that with only extras up, `start` finds
+    // nobody resident — the binary launches, or under CO_AWAKE_FORWARD_ONLY exits 3 and the launcher
+    // launches. An argv that can't be read is not skipped: the pid is this user's own, so that only
+    // happens if it has just exited, and the signal then fails loudly in send().
     static func residentInstance() -> pid_t? {
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
-        return ProcessProbe.oldestMatch(ownName)?.pid
+        return ProcessProbe.oldestMatch(ownName, skipping: { pid in
+            ProcessProbe.arguments(of: pid)?.dropFirst().contains("--extra") == true
+        })?.pid
     }
 
     // Strict where the launch path is forgiving. A launch degrades a bad value to a default because a
@@ -3998,18 +4031,22 @@ private final class SleepAssertionMonitor {
     // LOG_ASSERTIONS hook as `own=N`. Not a running total — it describes the latest sample.
     private(set) var excludedOwnCount = 0
 
-    // Grouping key is owner+type, NEVER the pid or AssertionId: a renewal loop respawns caffeinate, so a
-    // pid-keyed identity churns every cycle and the retention below could never see continuity.
+    // Grouping key is owner+type: one owner routinely holds several types, and one type more than once.
     private struct Key: Hashable { let owner: String; let type: String }
-    // `until` rides the retention window with the count: a renewal loop's newest deadline replaces the
-    // old one on every sample, and a holder retained across a gap keeps the last deadline it reported
-    // rather than reverting to "indefinite" mid-blink.
-    private var lastSeen: [Key: (count: Int, at: TimeInterval, until: Date?)] = [:]
 
+    // The list is the latest sample and nothing older: a holder is listed exactly while powerd lists it,
+    // so the row and the track line state the present, not the last few seconds. A renewal loop whose
+    // gap a sample lands in reads as not holding for that sample — which is what is true then. A killed
+    // caffeinate's assertion clears in ~14 ms (measured 2026-12-10, 5 of 5 runs), so a 2s tick rarely
+    // meets such a gap.
+    //
     // `ignoringPIDs` drops this app's own contribution — our caffeinate is already reported by the
     // countdown row right above the section, and listing it again reads as a second, mysterious holder.
-    // Another *user's* instance still shows up as `caffeinate`, which is correct.
-    func sample(now: TimeInterval, ignoringPIDs: Set<pid_t>) {
+    // Matched on the assertion's pid AND on `AssertionOnBehalfOfPID`: caffeinate -w <pid> asserts on
+    // behalf of the app, and that key outlives `childPID`, which kill() clears before powerd has dropped
+    // the dying child's assertion — a resample right after Off would otherwise list ourselves as foreign.
+    // Another *user's* caffeinate still shows up as `caffeinate`, which is correct.
+    func sample(ignoringPIDs: Set<pid_t>) {
         var seen: [Key: Int] = [:]
         // Split rather than a `[Key: Date?]`, whose double optional reads as a puzzle at every use site.
         var seenUntil: [Key: Date] = [:]
@@ -4018,7 +4055,8 @@ private final class SleepAssertionMonitor {
         for entry in Self.currentAssertions() {
             // pid_t is Int32, so int32Value already is one. -1 can never be a real pid.
             let pid: pid_t = (entry["AssertPID"] as? NSNumber)?.int32Value ?? -1
-            if ignoringPIDs.contains(pid) { excludedOwnCount += 1; continue }
+            let onBehalf: pid_t = (entry["AssertionOnBehalfOfPID"] as? NSNumber)?.int32Value ?? -1
+            if ignoringPIDs.contains(pid) || ignoringPIDs.contains(onBehalf) { excludedOwnCount += 1; continue }
             // AssertionTrueType resolves the deprecated aliases; AssertType is the fallback.
             let type = (entry["AssertionTrueType"] as? String) ?? (entry["AssertType"] as? String) ?? ""
             guard Tuning.assertionSleepTypes.contains(type) else { continue }
@@ -4037,28 +4075,19 @@ private final class SleepAssertionMonitor {
             }
         }
 
-        for (key, count) in seen {
-            lastSeen[key] = (count, now, seenIndefinite.contains(key) ? nil : seenUntil[key])
-        }
-        lastSeen = lastSeen.filter { now - $0.value.at <= Tuning.assertionRetentionSeconds }
-        // Retention stays keyed on owner+type while DISPLAY groups by owner. Deliberate: the blink this
-        // guards against is an owner vanishing across a renewal gap, and keying the window per owner
-        // would let an individual type flicker inside a still-present owner. Grouping is a rendering
-        // concern; the hysteresis is not.
-        //
         // Sorted at both levels every time: dictionary order is unstable, and unsorted rows (or types
         // within a row) would reshuffle each tick.
-        holders = Dictionary(grouping: lastSeen, by: { $0.key.owner })
+        holders = Dictionary(grouping: seen, by: { $0.key.owner })
             .map { owner, entries in
                 Holder(owner: owner,
                        types: entries
-                           .map { TypeCount(type: $0.key.type, count: $0.value.count) }
+                           .map { TypeCount(type: $0.key.type, count: $0.value) }
                            .sorted { $0.type < $1.type },
                        // nil beats a date, one level up from the per-key rule: an owner holding one timed
                        // and one untimed assertion is holding indefinitely.
-                       until: entries.contains { $0.value.until == nil }
+                       until: entries.contains { seenIndefinite.contains($0.key) }
                            ? nil
-                           : entries.compactMap { $0.value.until }.max(),
+                           : entries.compactMap { seenUntil[$0.key] }.max(),
                        displayHeld: entries.contains {
                            Tuning.assertionDisplaySleepTypes.contains($0.key.type)
                        })
@@ -4977,7 +5006,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // Prime the other-holders list: the load timer doesn't fire for 2s, and unlike a load reader —
         // which honestly reads "warming up..." until it has two samples — an unsampled assertion list
         // would render `none`, a wrong answer rather than an absent one.
-        sampleOtherAssertions(now: ProcessInfo.processInfo.systemUptime)
+        sampleOtherAssertions()
         // Through the freeze-aware gate, not startGameLoop() directly: a launch under Reduce Motion
         // must never animate a few frames before the first sync.
         syncGameLoopRunning()
@@ -5731,8 +5760,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // checkKeepAwakeBoundProcess. A no-op (and no syscall) when nothing is bound.
         checkKeepAwakeBoundProcess()
         // Who else holds a sleep assertion. Sampled on the tick whether or not the menu is open, because
-        // the hysteresis that keeps a renewal loop from blinking needs continuity — see the function.
-        sampleOtherAssertions(now: now)
+        // the track line shows a foreign hold with the menu closed — see the function.
+        sampleOtherAssertions()
         // A foreign hold appearing or clearing changes the track line and the label tint, and neither is
         // behind the menu — so the bar has to be re-driven from the tick, not only from the toggle/resize
         // events it used to be. Guarded on the tint signature (which excludes the countdown) so a steady
@@ -5830,6 +5859,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     func menuWillOpen(_ menu: NSMenu) {
         isMenuOpen = true
+        // The holder rows and the machine row read the latest sample; take one now so an opened menu is
+        // never up to a tick behind. The bar follows if the tone changed with it.
+        sampleOtherAssertions()
+        updateKeepAwakeBar()
         refreshBatteryDiagnostics()
         if !showAllSources {
             primeInactiveSources()
@@ -6219,9 +6252,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // 2. Always attributed. Rendered through MenuTitle.machineAwakeRow, which names the holder, because
     //    "is it mine to turn off" is the next question and Off can only release ours.
     //
-    // Costs nothing: SleepAssertionMonitor already samples unconditionally on the 2s tick. That tick is
-    // the reason this is affordable, and this is the second reason it must stay unconditional (the first
-    // is in sampleOtherAssertions — menu-gated sampling reads `none` inside a renewal gap).
+    // Costs nothing: SleepAssertionMonitor already samples unconditionally on the 2s tick, and again on
+    // menuWillOpen and right after our child is spawned or killed (sampleOtherAssertions). The tick must
+    // stay unconditional because the track line reports a foreign hold with the menu closed.
     private struct AwakeHold {
         let ownRunning: Bool
         let ownRemaining: TimeInterval?    // nil = indefinite
@@ -6434,18 +6467,18 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Sample the other-holders list. Called from the 2s tick UNCONDITIONALLY — a deliberate exception to
-    // the active-only sampling ethos that gates `showAllSources`, and not a thing to "fix" later. The
-    // cheap-looking alternative (sample only while the menu is open) restores the exact bug this feature
-    // exists to fix: with no history, a menu opened inside a renewal gap reads `none` while a
-    // `caffeinate -t 300` loop is in fact holding. Hysteresis needs samples taken when nobody is looking.
-    // Affordable because the IOKit call measures ~126 µs, i.e. a 0.006% duty cycle at one per 2s.
-    private func sampleOtherAssertions(now: TimeInterval) {
+    // the active-only sampling ethos that gates `showAllSources`: the track line and the label tint show a
+    // foreign hold with the menu closed, so the list has to stay current when nobody has the menu open.
+    // Also called the moment it is read or can change under the user's hand — menuWillOpen, and
+    // updateSleepPrevention right after our child is spawned or killed — so the menu and the line state
+    // the present rather than the last tick. Affordable because the IOKit call measures ~126 µs.
+    private func sampleOtherAssertions() {
         var ignored: Set<pid_t> = [ProcessInfo.processInfo.processIdentifier]
         if let childPID = sleepPreventer.childPID { ignored.insert(childPID) }
-        assertionMonitor.sample(now: now, ignoringPIDs: ignored)
+        assertionMonitor.sample(ignoringPIDs: ignored)
         guard logAssertions else { return }
-        // Same contract as CO_AWARENESS_LOG_SLOTS: prints the FILTERED, post-hysteresis list, so a
-        // shell with no TCC grant can assert the filter and the retention window — which neither
+        // Same contract as CO_AWARENESS_LOG_SLOTS: prints the FILTERED list (the latest sample), so a
+        // shell with no TCC grant can assert the filter and the clear-on-release timing — which neither
         // menu-dump.applescript (Accessibility) nor screencapture (Screen Recording) can reach.
         let rows = assertionMonitor.holders
             .map { holder in
@@ -7893,6 +7926,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             suspend: effectiveKeepAwakeSuspension != nil,
             remaining: keepAwakeRemainingSeconds
         )
+        // Re-read the other holders now rather than on the next tick: Off unmasks a foreign hold our own
+        // tone was covering, and the line below must show what is true at this moment. Our dying child is
+        // excluded by AssertionOnBehalfOfPID even though childPID is already nil (sampleOtherAssertions).
+        sampleOtherAssertions()
         refreshKeepAwakeSelectionState()   // retitle the first row and move the window mark to match the new intent
         updateKeepAwakeBar()
     }

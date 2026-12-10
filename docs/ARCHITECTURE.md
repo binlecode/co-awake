@@ -1272,6 +1272,8 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **Target: the oldest instance.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard. The transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` about to forward — are always younger than the menu-bar instance, where the newest match would pick exactly those.
 
+**An `--extra` instance is never the target.** It installs no `SIGUSR1` handler and never drains the spool (both belong to the single writer), so a forward to it would reply `forwarded` and be dropped. Candidates whose argv (`KERN_PROCARGS2`, unprivileged for the user's own processes) carries `--extra` are skipped before the oldest-wins tie-break. With only extras up, nobody is resident: the binary launches, or under `CO_AWAKE_FORWARD_ONLY=1` exits 3 and the launcher launches. Reopen when an extra instance must accept live settings.
+
 | Not covered | Why not | Protected invariant | Reopen when |
 |---|---|---|---|
 | Acknowledgement from the instance | A reply needs a second channel plus a caller-side timeout, or a socket. The only refusal left after sending is source availability, which `snapshot` already answers (the key is absent) | No listener, nothing left behind when a process dies | A caller must act on whether a live change landed, and `status` / `snapshot` cannot tell it |
@@ -1280,7 +1282,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Two `start`s in the same instant with nothing resident | Both pass the guard and both launch — the same window the guard always had, a few ms between `pgrep` and the new process appearing. Closing it needs a lock held across exec, which the daemon-free path does not have | Guard before compile | Observed in practice |
 | The launcher/binary race (exit 3) under test | Hitting the window on purpose needs a hook that delays the binary between the launcher's `pgrep` and its own probe — a hook that changes behaviour under test | No behaviour-changing test hooks | — |
 
-**Verification.** `tests/qa.sh` §2: each retired spelling is refused with its replacement, and the forward-only run with nobody resident exits 3. §3k against a live check-build instance: a setting reaches the instance's own state file; a bare `start` is `unchanged` with one process; a launch-only flag leaves the state file byte-identical; a bad value spools nothing; three concurrent forwards all land; a forward into a booting instance is applied and the instance survives. §6: a second launcher `start` forwards without compiling, and `--foreground` is refused.
+**Verification.** `tests/qa.sh` §2: each retired spelling is refused with its replacement, and the forward-only run with nobody resident exits 3. §3k against a live check-build instance: a setting reaches the instance's own state file; a bare `start` is `unchanged` with one process; a launch-only flag leaves the state file byte-identical; a bad value spools nothing; three concurrent forwards all land; a forward into a booting instance is applied and the instance survives; with only an `--extra` instance up, a forward-only run exits 3 and spools nothing. §6: a second launcher `start` forwards without compiling, and `--foreground` is refused.
 
 ---
 
@@ -1395,7 +1397,6 @@ Comprehensive reference of values defined in `Tuning`:
 | `keepAwakeBarForeignAlpha` | `0.45` | Alpha | Opacity of track line when machine is held awake externally |
 | `keepAwakeBarPausedAlpha` | `0.22` | Alpha | Opacity of track line when Keep Awake is armed but suspended |
 | `keepAwakeBarSplitGap` | `3.0` | pt | Middle break of the split (foreign/paused) track line; capped at a third of the line width |
-| `assertionRetentionSeconds` | `8.0` | Seconds | Hysteresis retention time for external sleep assertion display |
 | `labelSlotPadding` | `4.0` | Points | Slack padding added to reserved status item label widths |
 | `labelChartWidth` | `45.0` | Points | Fixed plot width for the menu bar trace chart (sparkline) |
 | `labelChartHeight` | `14.0` | Points | Plot height for the menu bar trace chart |
