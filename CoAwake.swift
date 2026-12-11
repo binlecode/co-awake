@@ -6477,7 +6477,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if let childPID = sleepPreventer.childPID { ignored.insert(childPID) }
         assertionMonitor.sample(ignoringPIDs: ignored)
         guard logAssertions else { return }
-        // Same contract as CO_AWARENESS_LOG_SLOTS: prints the FILTERED list (the latest sample), so a
+        // Same contract as CO_AWARENESS_LOG_SLOTS: prints the FILTERED list (the latest sample) on EVERY
+        // sample — the tick, menuWillOpen and each updateSleepPrevention(), so not one line per tick — and a
         // shell with no TCC grant can assert the filter and the clear-on-release timing — which neither
         // menu-dump.applescript (Accessibility) nor screencapture (Screen Recording) can reach.
         let rows = assertionMonitor.holders

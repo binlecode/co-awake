@@ -38,12 +38,6 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
-### Changed
-- Other sleep-assertion holders are reported in real time: the list is the latest sample, with no 8 s retention. The track line and the holder rows clear on the first 2 s tick after a holder releases, and are re-read immediately when the menu opens and right after Keep Awake is turned on or off, so turning Off shows a foreign hold (or its absence) at once. Our own `caffeinate` is excluded by `AssertionOnBehalfOfPID` as well as its pid, so a dying child is never listed as foreign. A renewal loop whose gap a tick lands in reads as not holding for that tick.
-
-### Fixed
-- `start` no longer forwards to an instance launched with `--extra`, which never applies forwarded settings; it previously replied `forwarded` while the request was silently dropped. With only `--extra` instances running, `start` now launches a resident instance.
-
 ## [3.3.2] - 2026-12-09
 
 ### Fixed

@@ -792,7 +792,9 @@ echo "  settings persistence: passes=$pass fails=$fail"; total_fail=$((total_fai
 
 # --- §3d Other sleep assertions [gui] --------------------------------------
 # The read side of sleep (R13): which OTHER processes hold a sleep assertion. Asserted through
-# CO_AWAKE_LOG_ASSERTIONS=1, which prints the FILTERED list (the latest sample, nothing retained) each tick — the
+# CO_AWAKE_LOG_ASSERTIONS=1, which prints the FILTERED list (the latest sample, nothing retained) on every
+# sample — each tick, on menu open, and on every updateSleepPrevention() (arm, Off, battery/thermal change),
+# so count lines by content, never as one per tick — the
 # LOG_SLOTS trick, and for the same reason: it needs no TCC grant, while the rows themselves are only
 # reachable via menu-dump (Accessibility) or a screenshot (Screen Recording). What the rows LOOK like
 # stays a manual check; what the app decided is asserted here.
@@ -853,6 +855,30 @@ else
   ak "cleared by the next tick after release — nothing retained" \
      "$(echo "$out" | tail -2 | grep -q 'assert-probe' && echo 0 || echo 1)" \
      "last two:\n$(echo "$out" | tail -2)"
+
+  # 5. Off resamples at once, and our dying child is not listed as foreign. kill() clears childPID before
+  # powerd drops the child's assertion, so the immediate resample in updateSleepPrevention only excludes
+  # it through AssertionOnBehalfOfPID. Asserted on every ASSERTIONS line after the forwarded Off. NOTE if
+  # another caffeinate already holds on this machine: a `caffeinate` row then proves nothing either way.
+  AL="$PWD/tmp/qa-assert-off.log"; rm -f "$AS" "$AL"
+  CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_EXIT_AFTER=7 \
+    $BIN --no-update-check --keep-awake 30m > "$AL" 2>&1 & app=$!
+  sleep 3
+  before=$(grep '^ASSERTIONS' "$AL" | tail -1)
+  mark=$(grep -c '^ASSERTIONS' "$AL")
+  CO_AWAKE_STATE_FILE="$AS" $BIN --keep-awake off >/dev/null 2>&1; rc=$?
+  wait $app
+  after=$(grep '^ASSERTIONS' "$AL" | tail -n +$((mark+1)))
+  enabled=$(plutil -extract keepAwake.enabled raw -o - "$AS" 2>/dev/null)
+  if echo "$before" | grep -q '\[caffeinate:'; then
+    echo "  NOTE [own-child exclusion after Off unverifiable: another caffeinate holds on this machine]"
+    echo "       before: $before"
+  else
+    ak "after Off, our dying caffeinate is never listed as a foreign holder" \
+       "$([ "$rc" = 0 ] && [ "$enabled" = false ] && [ -n "$after" ] && ! echo "$after" | grep -q '\[caffeinate:' && echo 1 || echo 0)" \
+       "rc=$rc enabled=$enabled after:\n$after"
+  fi
+  rm -f "$AL"
 fi
 rm -f "$PROBE" "$AS"
 echo "  other sleep assertions: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
