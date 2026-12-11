@@ -866,7 +866,8 @@ else
   sleep 3
   before=$(grep '^ASSERTIONS' "$AL" | tail -1)
   mark=$(grep -c '^ASSERTIONS' "$AL")
-  CO_AWAKE_STATE_FILE="$AS" $BIN --keep-awake off >/dev/null 2>&1; rc=$?
+  # Bounded: if the instance under test is already gone, this forward would launch a GUI that never exits.
+  CO_AWAKE_STATE_FILE="$AS" CO_AWAKE_EXIT_AFTER=2 $BIN --keep-awake off >/dev/null 2>&1; rc=$?
   wait $app
   after=$(grep '^ASSERTIONS' "$AL" | tail -n +$((mark+1)))
   enabled=$(plutil -extract keepAwake.enabled raw -o - "$AS" 2>/dev/null)
