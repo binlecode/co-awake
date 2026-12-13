@@ -5,7 +5,8 @@
 # Coverage tiers (the boundary CI is built around — see README "Testing & CI"):
 #   core      §1 build (warning-clean) · §2 CLI parse + version · §2a `snapshot` · §2b `status` ·
 #             §2c `presets` · §2d pre-push hook fixtures (tests/test-pre-push-hook.sh). Never boots
-#             the GUI, so it is ALWAYS safe on any macOS (incl. a headless CI runner). This is the
+#             the GUI, so it runs on any macOS (incl. a headless CI runner), but like every tier it
+#             must not overlap another qa.sh run (shared tmp/awake-check name, ADLC.md §2). This is the
 #             required gate — and it is deliberately THIN: §1–§2c drive the real compiled binary
 #             (which needs a status item for anything more), §2d drives the real hook through real
 #             `git push` into throwaway bare repos.
@@ -144,8 +145,8 @@ rc=0; err=$(env CO_AWARENESS_X=1 ./awake build 2>&1) || rc=$?
 rc=0; env CO_AWARENESS_DISPLAY= $BIN status >/dev/null 2>&1 || rc=$?
 chk "empty env does not refuse" 0 $rc
 # The launcher's forward-only run with nobody resident answers with the private status 3 and boots
-# nothing — the launcher's cue to take the start path. Deterministic here: the needle is this check
-# build's own name, which no installed instance carries.
+# nothing — the launcher's cue to take the start path. Deterministic only with no other qa.sh run: the
+# needle is this check build's own name, which no installed instance carries but a concurrent run's does.
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
 # The one help. Every verb and flag is in it; no preset key is — presets are data, `presets` lists
 # them, and a hand-kept list in the help is the copy that drifted.
