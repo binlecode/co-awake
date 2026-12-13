@@ -1,8 +1,8 @@
 # PLAN — simplification and cleanup (v4.0.0)
 
-Status: **awaiting Master approval** (one-way doors: CLI flags, env vars, `state.json` schema,
-`snapshot` schema, cover page). Baseline `<base>` = `7ff68b1` (v3.3.3). Lock this file's SHA on
-approval; implementation follows `ADLC.md`.
+Status: **approved** by the Master, locked at `f0d899b`; amended 2026-12-13 by D13–D16 below
+(Master decisions in session). One-way doors: CLI flags, env vars, `state.json` schema, `snapshot`
+schema, cover page. Baseline `<base>` = `7ff68b1` (v3.3.3); implementation follows `ADLC.md`.
 
 ## 0. Verdict
 
@@ -38,11 +38,17 @@ fewer approval round-trips. This is a MAJOR release: `v4.0.0`.
 | D10 | Delete the interpreted `swift` fallback; a failed build exits non-zero and launches nothing | L0: fail loudly, no plausible-looking fallback; also removes the unguarded-singleton exception |
 | D11 | `snapshot` `v` becomes `2` | `ARCHITECTURE.md` §4.7: removing a key is a version bump. One bump for all removals in D8 |
 | D12 | Land all code stages together as `v4.0.0` from a worktree | Self-update pulls `main` HEAD; a half-simplified `main` must never be what an update lands |
+| D13 | A bad `--display` and a bad `CO_AWAKE_DISPLAY` both warn and degrade to `gif` at launch; both stay strict (exit 1) on forward | Master, 2026-12-13. Matches "strict forward, forgiving launch" and `--load-source`; a bad baked flag must not leave the menu bar empty |
+| D14 | Remove `CO_AWAKE_UPDATE_CHECK`; reclassify `CO_AWAKE_BIN_NAME` as launcher→binary plumbing (like `CO_AWAKE_FORWARD_ONLY`), not Public API; keep `CO_AWAKE_LOG_FILE` and add one detached-launch case; assert presets `title` | Master, 2026-12-13. Public API without a test is either tested or dropped |
+| D15 | Remove `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS` | Master, 2026-12-13. `snapshot` exposes the same reading (`battery_health_pct`, `battery_cycles`), which becomes the test |
+| D16 | S3–S6 plus the `tests/qa.sh` contract pruning land as **one deletion change set with one review**; gate wall time measured before/after on this Mac | Master, 2026-12-13. Per-stage reviews mostly re-checked deletions |
 
 ## 2. Stages
 
-Work in `../co-awake-wt-simplify`. One commit series per stage, one independent review per stage
-(`ADLC.md` §2 template), `git merge --ff-only` to `main` only at S8. Each stage removes its
+Work in `../co-awake-wt-simplify`. S1 and S2 were reviewed per stage; S3–S6 form one change set
+with one review (D16), whose test side follows the contract table (one case per Public API /
+red-line contract, cheapest observing tier, a pinned mutation red log for each case added, merged
+or rewritten; timing asserts report NOTE). `git merge --ff-only` to `main` only at S8. Each stage removes its
 `docs/`, `README.md`, `RUNBOOK`, help text and `tests/qa.sh` references in the same change set
 (`doc-drift`).
 
