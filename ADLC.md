@@ -21,7 +21,7 @@
 
 ## 2. 固定对象与工作方式
 
-**单人仓，worktree 按需。** 小改可直接在主工作区 `main` 上做；有并发会话或需要审校隔离时，开旁置 `../co-awake-wt-<slug>`，以 `git merge --ff-only` 落回 `main`（历史保持线性），会话结束前落地或移交后 `git worktree remove`。移交写 `docs/HANDOFF-<topic>.md`（不写 `tmp/`，也不写进对方 worktree），随正常交付落到 `main`；任一线程、任一 Agent 处理完它，就在同一变更集里 `git rm`。**`tests/qa.sh` 的 gui 档全局只能一份在跑**：各 worktree 都编出同名 `tmp/awake-check`，§3k `count()` 按 `pgrep -f "awake-check( |$)"` 计数，两份并跑会互相串数、假红或假绿。`--core` 档无此限制。
+**单人仓，worktree 按需。** 小改可直接在主工作区 `main` 上做；有并发会话或需要审校隔离时，开旁置 `../co-awake-wt-<slug>`，以 `git merge --ff-only` 落回 `main`（历史保持线性），会话结束前落地或移交后 `git worktree remove`。移交写 `docs/HANDOFF-<topic>.md`（不写 `tmp/`，也不写进对方 worktree），随正常交付落到 `main`；任一线程、任一 Agent 处理完它，就在同一变更集里 `git rm`。**`tests/qa.sh` 全局只能一份在跑（任何档位）**：各 worktree 都编出同名 `tmp/awake-check`，§2 的 forward-only 用例与 §3 的启动都会把另一份运行的检查版当成常驻实例，两份并跑互相串数、假红或假绿。开跑前先 `pgrep -fl 'tests/qa.sh'`。
 
 每一步作用在钉死的 SHA 上，不在漂移的分支名上：
 
@@ -38,11 +38,14 @@
 ```text
 你是 co-awake 的独立审校者，上下文干净。只读：全局规则、本仓 AGENTS.md、git show <rules-rev>:ADLC.md，
 审校对象 git diff <base>..<tip>（已批 PLAN：git show <plan-sha>:docs/PLAN-<topic>.md | none）。
-按 ADLC.md §3 清单逐项查并按 §4 跑适用门禁（gui 档先确认无他人在跑）；不写 worktree 外任何文件。
+按 ADLC.md §3 清单逐项查；门禁只跑 tests/qa.sh --core（先确认无他人在跑），并核对 worktree 内 tmp/ 下实现者存的
+<tip> 全量门禁日志（首行 SHA = <tip>、干净树、退出码、NOTE 是否涉及本次改动）；不写 worktree 外任何文件。
 发现按危害排序：位置 · 反例 · 后果 · slug；结论只写 READY 或 BLOCKED。
 ```
 
-至多 2 轮；第 2 轮只审上轮之后新增的提交。修复提交说明尾标 `(review <slug>)`。
+**门禁证据归实现者**：送审前在 `<tip>` 的干净检出上跑完 §4 适用门禁并按 §4 存日志；审校者只跑 `--core` 并核对该日志，不重跑 gui/`--launcher`。
+
+至多 2 轮。第 1 轮 READY 所附的非阻断发现，其修复提交不另开一轮，并入下一个变更集的审校（发版前最后一笔则单独送审）；只有 BLOCKED 才开第 2 轮，第 2 轮只审上轮之后新增的提交。修复提交说明尾标 `(review <slug>)`。
 
 ## 3. 契约与测试预言机
 
