@@ -1483,9 +1483,9 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   { [ CoAwake -nt CoAwake.swift ] \
     && ! pgrep -U "$(id -u)" -f "/CoAwake( |$)" >/dev/null; } \
     && echo "  PASS build builds and launches nothing" \
-    || { echo "  FAIL build (binary stale, or it started an instance)"; total_fail=$((total_fail+1));
-         # Nothing was resident when §6 began, so any /CoAwake here was started by that build.
-         started_pids="$started_pids $(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' ')"; }
+    || { echo "  FAIL build (binary stale, or it started an instance; /CoAwake now: $(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' '))"
+         # Reported, never signalled: a pid found by name is not one this section started.
+         total_fail=$((total_fail+1)); }
 
   # Launch the "victim" instance with a generous self-exit window (a long QA run leaves the machine
   # busy, and the rebuild below adds a compile, so a short EXIT_AFTER could fire before the checks
@@ -1556,6 +1556,9 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     ps -p "$p" -o command= 2>/dev/null | grep -Eq '/CoAwake( |$)' || continue
     kill "$p" 2>/dev/null
     for _ in $(seq 10); do kill -0 "$p" 2>/dev/null || break; sleep 0.5; done
+    # A survivor is a leaked test instance, never a silent pass.
+    kill -0 "$p" 2>/dev/null \
+      && { echo "  FAIL cleanup: started pid $p still alive 5s after SIGTERM"; total_fail=$((total_fail+1)); }
   done
 else
   skip "§6 launcher wrapper [launcher]" "opt-in — re-run with: tests/qa.sh --launcher"
