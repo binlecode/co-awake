@@ -1011,7 +1011,7 @@ private enum KeepAwakeColor: Int, CaseIterable {
 // startKeepAwakeProcessMonitor).
 private enum ProcessProbe {
     static func isLegacyWriterRunning() -> Bool {
-        oldestMatch("CoAwareness") != nil
+        bestMatch("CoAwareness", newest: false) != nil
     }
     static func isAlive(_ pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
@@ -1040,28 +1040,32 @@ private enum ProcessProbe {
     }
 
     // The same search with the opposite tie-break, for the forward target of `start`
-    // (IntentForwarder.residentInstance). `skipping` drops candidates before the tie-break, so an
-    // excluded older process can't shadow the one that should win.
-    static func oldestMatch(
-        _ needle: String, skipping skip: (pid_t) -> Bool = { _ in false }
-    ) -> (pid: pid_t, name: String)? {
-        bestMatch(needle, newest: false, skip: skip)
+    // (IntentForwarder.residentInstance). Only candidates that started strictly before `limit` are
+    // considered, judged on the same kinfo_proc entry the tie-break reads, so a younger process can
+    // never win and no second read can disagree with the first.
+    static func oldestMatch(_ needle: String, startedBefore limit: timeval) -> (pid: pid_t, name: String)? {
+        bestMatch(needle, newest: false, startedBefore: limit)
     }
 
-    // When `pid` started, from its kinfo_proc; nil if it is gone. Lets a pending intent be dated
-    // against the process it was sent to, so one left behind by an instance that has since exited is
-    // recognizably stale rather than applied to its successor.
-    static func startTime(of pid: pid_t) -> Date? {
+    // When `pid` started, from its kinfo_proc; nil if it is gone.
+    static func startTimeval(of pid: pid_t) -> timeval? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.stride
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        let started = info.kp_proc.p_starttime
+        return info.kp_proc.p_starttime
+    }
+
+    // The same instant as a Date. Lets a pending intent be dated against the process it was sent to,
+    // so one left behind by an instance that has since exited is recognizably stale rather than
+    // applied to its successor.
+    static func startTime(of pid: pid_t) -> Date? {
+        guard let started = startTimeval(of: pid) else { return nil }
         return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
     }
 
     private static func bestMatch(
-        _ needle: String, newest: Bool, skip: (pid_t) -> Bool = { _ in false }
+        _ needle: String, newest: Bool, startedBefore limit: timeval? = nil
     ) -> (pid: pid_t, name: String)? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
         var size = 0
@@ -1085,8 +1089,8 @@ private enum ProcessProbe {
             let full = name(of: pid) ?? short
             guard full.range(of: needle, options: .caseInsensitive) != nil
                     || short.range(of: needle, options: .caseInsensitive) != nil else { continue }
-            if skip(pid) { continue }
             let started = entry.kp_proc.p_starttime
+            if let limit, !((started.tv_sec, started.tv_usec) < (limit.tv_sec, limit.tv_usec)) { continue }
             if let best {
                 let kept = (best.started.tv_sec, best.started.tv_usec)
                 let candidate = (started.tv_sec, started.tv_usec)
@@ -1701,19 +1705,18 @@ private enum IntentForwarder {
     // Oldest, because every transient process of the same binary (a concurrent `status`, `snapshot`,
     // or another `start` about to forward) is younger than the menu-bar instance. Before the caller,
     // because an instance that is itself still booting sees only such younger processes, and adopting
-    // one would forward its own launch to a process that never listens, then exit (R32). A candidate
-    // whose start time can't be read has just exited and is skipped.
+    // one would forward its own launch to a process that never listens, then exit (R32).
+    //
+    // Not knowing our own start time means not knowing who is resident, so it is fatal: guessing
+    // "nobody" could stack a second instance, guessing "somebody" could drop the launch.
     static func residentInstance() -> pid_t? {
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
-        guard let ownStart = ProcessProbe.startTime(of: getpid()) else {
-            fputs("co-awake: could not read this process's start time; treating nobody as resident.\n", stderr)
-            return nil
+        guard let ownStart = ProcessProbe.startTimeval(of: getpid()) else {
+            fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. Nothing was started or sent.\n", stderr)
+            exit(1)
         }
-        return ProcessProbe.oldestMatch(ownName, skipping: { pid in
-            guard let started = ProcessProbe.startTime(of: pid) else { return true }
-            return started >= ownStart
-        })?.pid
+        return ProcessProbe.oldestMatch(ownName, startedBefore: ownStart)?.pid
     }
 
     // Strict where the launch path is forgiving. A launch degrades a bad value to a default because a
