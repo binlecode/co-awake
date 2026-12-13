@@ -36,7 +36,7 @@
 #   tests/qa.sh                 core + gui              (local default — unchanged behavior)
 #   tests/qa.sh --core          core only              (headless / CI-safe subset)
 #   tests/qa.sh --gui           build + gui only        (best-effort GUI job)
-#   tests/qa.sh --launcher      core + gui + launcher   (disruptive)
+#   tests/qa.sh --launcher      core + gui + launcher   (NOTE while an instance is resident)
 #   tests/qa.sh --help
 #
 # Exits 0 only if every section that ran passes.
@@ -1454,7 +1454,7 @@ else
 skip "§5 reader readouts [gui]" "GUI tier not selected (--core); needs a WindowServer session"
 fi
 
-# --- §6 Launcher wrapper [launcher] (opt-in; disruptive) -------------------
+# --- §6 Launcher wrapper [launcher] (opt-in) --------------------------------
 # The launcher's guard matches the repo binary and an installed one alike (`/CoAwake( |$)`), so a
 # resident instance would answer every start below. This section never signals a process it did not
 # start: with one resident it reports NOTE and runs nothing. Every pgrep here is `-U "$(id -u)"`-scoped
@@ -1467,6 +1467,13 @@ if [ -n "$launcher_resident" ]; then
   echo "        so it ran nothing — stop that instance, re-run, then restore it]"
 elif [ "$RUN_LAUNCHER" = 1 ]; then
   section "§6 launcher wrapper + singleton [launcher]"
+  # Every pid a start below reports as `started` goes on this list, and the cleanup signals only these,
+  # each re-checked to still be a /CoAwake process first (a pid that exited early may be reused).
+  started_pids=""
+  record_started(){
+    last_started=$(printf '%s' "$1" | sed -n 's/.*"action":"started","pid":\([0-9][0-9]*\).*/\1/p')
+    [ -n "$last_started" ] && started_pids="$started_pids $last_started"
+  }
   CO_AWAKE_EXIT_AFTER=3 ./awake --foreground --load-source memory 2>&1 | tail -1
 
   # `build` is the in-app updater's build step: it must produce the binary and start NOTHING.
@@ -1476,14 +1483,16 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   { [ CoAwake -nt CoAwake.swift ] \
     && ! pgrep -U "$(id -u)" -f "/CoAwake( |$)" >/dev/null; } \
     && echo "  PASS build builds and launches nothing" \
-    || { echo "  FAIL build (binary stale, or it started an instance)"; total_fail=$((total_fail+1)); }
+    || { echo "  FAIL build (binary stale, or it started an instance)"; total_fail=$((total_fail+1));
+         # Nothing was resident when §6 began, so any /CoAwake here was started by that build.
+         started_pids="$started_pids $(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' ')"; }
 
   # Launch the "victim" instance with a generous self-exit window (a long QA run leaves the machine
   # busy, and the rebuild below adds a compile, so a short EXIT_AFTER could fire before the checks
   # complete). Its pid comes from the launcher's own `started` reply (nohup execs the binary, so it is
-  # the instance itself), which is the one pid the cleanup below may signal.
+  # the instance itself).
   out=$(CO_AWAKE_EXIT_AFTER=90 ./awake --load-source memory 2>/dev/null)
-  victim=$(printf '%s' "$out" | sed -n 's/.*"action":"started","pid":\([0-9][0-9]*\).*/\1/p')
+  record_started "$out"; victim=$last_started
   [ -n "$victim" ] || { echo "  FAIL victim launch (want a started reply, got: $out)"; total_fail=$((total_fail+1)); }
   sleep 2
 
@@ -1496,6 +1505,8 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # Capture into a var, then match without a pipe: under `set -o pipefail`, `… | grep -q` makes the
   # launcher take SIGPIPE (141) when grep closes the pipe after matching its first line.
   out=$(./awake --load-source cpu 2>&1)
+  # If the victim is gone this launches a fresh, unbounded instance: record it so cleanup stops it.
+  record_started "$out"
   case "$out" in
     *"\"action\":\"forwarded\",\"pid\":$victim}"*) echo "  PASS second start forwards to the running instance" ;;
     *) echo "  FAIL second start (want forwarded to $victim, got: $out)"; total_fail=$((total_fail+1)) ;;
@@ -1541,12 +1552,13 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     && echo "  PASS live instance survives a rebuild (pid $victim)" \
     || { echo "  FAIL live instance died during build (pid ${victim:-none})"; total_fail=$((total_fail+1)); }
 
-  if [ -n "$victim" ]; then
-    kill "$victim" 2>/dev/null
-    for _ in $(seq 10); do kill -0 "$victim" 2>/dev/null || break; sleep 0.5; done
-  fi
+  for p in $started_pids; do
+    ps -p "$p" -o command= 2>/dev/null | grep -Eq '/CoAwake( |$)' || continue
+    kill "$p" 2>/dev/null
+    for _ in $(seq 10); do kill -0 "$p" 2>/dev/null || break; sleep 0.5; done
+  done
 else
-  skip "§6 launcher wrapper [launcher]" "disruptive — re-run with: tests/qa.sh --launcher"
+  skip "§6 launcher wrapper [launcher]" "opt-in — re-run with: tests/qa.sh --launcher"
 fi
 
 # --- Cleanup + verdict -----------------------------------------------------

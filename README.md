@@ -267,7 +267,7 @@ and the release cut, are [`ADLC.md`](ADLC.md) § 4–5. Run it from the repo roo
 tests/qa.sh            # core + gui (local default)
 tests/qa.sh --core     # core only — the headless / CI-safe subset
 tests/qa.sh --gui      # build + the GUI sections only
-tests/qa.sh --launcher # also run the disruptive §6 launcher/singleton check (owner runs it by hand; agents never do)
+tests/qa.sh --launcher # also run the §6 launcher/singleton check (signals only its own pids; NOTE while an instance is resident)
 tests/qa.sh --help
 ```
 
