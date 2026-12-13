@@ -101,7 +101,7 @@ The first argument is a command; leave it out and it means `start`:
 - **One instance, changed in place.** Settings — `--preset`, `--display`, `--load-source`,
   `--keep-awake`, `--keep-awake-pid`, `--battery-threshold` — sent to a running instance apply live.
   Launch-only flags (`--speed-multiplier`, `--show-all-sources`, `--no-update-check`, `--foreground`)
-  are refused while it runs. `--extra` starts an additional instance that never writes the state file.
+  are refused while it runs.
 - **Logs.** A detached or login-item launch writes to `~/Library/Logs/co-awake.log` (override with `CO_AWAKE_LOG_FILE`);
   `--foreground` keeps output in your terminal.
 - **Stop.** Menu → `Exit`, or `pkill -f CoAwake`.

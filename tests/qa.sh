@@ -149,7 +149,7 @@ chk "empty env does not refuse" 0 $rc
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
 # The one help. Every verb and flag is in it; no preset key is — presets are data, `presets` lists
 # them, and a hand-kept list in the help is the copy that drifted.
-for f in start status snapshot presets build --preset --speed-multiplier --display --load-source --keep-awake --keep-awake-pid --battery-threshold --show-all-sources --no-update-check --foreground --extra; do
+for f in start status snapshot presets build --preset --speed-multiplier --display --load-source --keep-awake --keep-awake-pid --battery-threshold --show-all-sources --no-update-check --foreground; do
   $BIN --help 2>&1 | grep -q -- "$f" && { echo "  PASS --help lists $f"; pass=$((pass+1)); } || { echo "  FAIL --help missing $f"; fail=$((fail+1)); }
 done
 leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do

@@ -325,11 +325,9 @@ private enum Restarter {
         speedMultiplierOverride: Double?,
         showAllSources: Bool,
         keepAwakeIndefinite: Bool,
-        keepAwakeBoundPID: pid_t?,
-        extraInstance: Bool = false
+        keepAwakeBoundPID: pid_t?
     ) -> [String] {
         var args: [String] = []
-        if extraInstance { args.append("--extra") }
         if !presetOrPath.isEmpty { args += ["--preset", presetOrPath] }
         args += ["--load-source", loadSourceKey]
         args += ["--display", displayArgument]
@@ -1041,39 +1039,13 @@ private enum ProcessProbe {
         bestMatch(needle, newest: true)
     }
 
-    // The same search with the opposite tie-break, for the forward target of `start`: the menu-bar
-    // instance has been up since before any transient process of the same binary (a concurrent
-    // `status`, `snapshot`, or another `start` about to forward), so oldest is the resident one.
-    // `skipping` drops candidates before the tie-break, so an excluded older process can't shadow
-    // the one that should win.
+    // The same search with the opposite tie-break, for the forward target of `start`
+    // (IntentForwarder.residentInstance). `skipping` drops candidates before the tie-break, so an
+    // excluded older process can't shadow the one that should win.
     static func oldestMatch(
         _ needle: String, skipping skip: (pid_t) -> Bool = { _ in false }
     ) -> (pid: pid_t, name: String)? {
         bestMatch(needle, newest: false, skip: skip)
-    }
-
-    // A process's argv (argv[0] first), from KERN_PROCARGS2 — unprivileged for the caller's own
-    // processes, which is all the uid-scoped search ever hands it. Layout: Int32 argc, the exec path,
-    // NUL padding, then argc NUL-terminated strings. nil when the process is gone or unreadable.
-    static func arguments(of pid: pid_t) -> [String]? {
-        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
-        var size = 0
-        let header = MemoryLayout<Int32>.size
-        guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > header else { return nil }
-        var buffer = [UInt8](repeating: 0, count: size)
-        guard sysctl(&mib, UInt32(mib.count), &buffer, &size, nil, 0) == 0, size > header else { return nil }
-        let argc = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
-        var index = header
-        while index < size && buffer[index] != 0 { index += 1 }   // exec path
-        while index < size && buffer[index] == 0 { index += 1 }   // padding
-        var args: [String] = []
-        while args.count < argc && index < size {
-            let start = index
-            while index < size && buffer[index] != 0 { index += 1 }
-            args.append(String(decoding: buffer[start..<index], as: UTF8.self))
-            index += 1
-        }
-        return args
     }
 
     // When `pid` started, from its kinfo_proc; nil if it is gone. Lets a pending intent be dated
@@ -1320,9 +1292,6 @@ private struct Config {
     // an explicit "never release on charge alone". Three states, not two — the asymmetry with `label`
     // is that here "off" is a value rather than a mode.
     let batteryThreshold: Double?
-    // Whether this instance was launched with `--extra` (bypassing the resident check).
-    // An extra instance never writes state.json, preserving the single-writer invariant of the main resident instance.
-    let extraInstance: Bool
 
     // `--battery-threshold <pct|off>` / CO_AWARENESS_BATTERY_THRESHOLD → a charge fraction, or
     // nil if the text is not a form we accept (the caller warns and falls back).
@@ -1461,7 +1430,6 @@ private struct Config {
         var batteryThresholdArg: String?
         var updateCheckEnabled = true
         var showAllSources = false
-        var extraInstance = false
         // Flags that configure a process as it starts and have no live counterpart. Given while an
         // instance is resident they are refused, not dropped: dropping one would report "forwarded"
         // for a request that was only half carried out.
@@ -1513,8 +1481,6 @@ private struct Config {
             case "--show-all-sources":
                 showAllSources = true
                 launchOnlyGiven.append(arg)
-            case "--extra":
-                extraInstance = true
             case "--foreground":
                 fputs("--foreground is a launcher flag: the binary always runs attached. Launch through awake to use it.\n", stderr)
                 return nil
@@ -1547,11 +1513,10 @@ private struct Config {
         batteryThresholdArg = fromEnvironment(batteryThresholdArg, "CO_AWAKE_BATTERY_THRESHOLD")
 
         // `start` is idempotent: with an instance of this binary already resident, the request becomes
-        // a change to that instance rather than a second menu-bar item. `--extra` is the one way to ask
-        // for a second instance anyway, and it skips the question.
-        if !extraInstance, let resident = IntentForwarder.residentInstance() {
+        // a change to that instance rather than a second menu-bar item.
+        if let resident = IntentForwarder.residentInstance() {
             guard launchOnlyGiven.isEmpty else {
-                fputs("co-awake: \(launchOnlyGiven.joined(separator: ", ")) \(launchOnlyGiven.count == 1 ? "takes" : "take") effect only when an instance starts, and one is running (pid \(resident)). Quit it first, or pass --extra for a second instance. Nothing was changed.\n", stderr)
+                fputs("co-awake: \(launchOnlyGiven.joined(separator: ", ")) \(launchOnlyGiven.count == 1 ? "takes" : "take") effect only when an instance starts, and one is running (pid \(resident)). Quit it first. Nothing was changed.\n", stderr)
                 return nil
             }
             guard let intent = IntentForwarder.intent(
@@ -1669,8 +1634,7 @@ private struct Config {
                 updateCheckEnabled: updateCheckEnabled,
                 showAllSources: showAllSources,
                 keepAwake: keepAwake,
-                batteryThreshold: batteryThreshold,
-                extraInstance: extraInstance
+                batteryThreshold: batteryThreshold
             )
         )
     }
@@ -1714,7 +1678,6 @@ private struct Config {
           --show-all-sources           Sample every reader, not only the active one
           --no-update-check            Skip the release check at launch
           --foreground                 Stay attached to this shell (default: detached)
-          --extra                      Start another instance even if one is running
 
         Examples:
           \(bin)                                     # start with the saved settings
@@ -1734,17 +1697,22 @@ private struct Config {
 // applies it through the same setters the menu uses and persists it; this side never writes
 // `state.json`, so the single-writer model stands.
 private enum IntentForwarder {
-    // An instance launched with `--extra` is never the resident: it installs no SIGUSR1 handler and
-    // never drains the spool (both belong to the single writer), so a forward to it would print
-    // `forwarded` and be silently dropped. Skipping it means that with only extras up, `start` finds
-    // nobody resident — the binary launches, or under CO_AWAKE_FORWARD_ONLY exits 3 and the launcher
-    // launches. An argv that can't be read is not skipped: the pid is this user's own, so that only
-    // happens if it has just exited, and the signal then fails loudly in send().
+    // The resident instance is the oldest process of this binary that started BEFORE the caller.
+    // Oldest, because every transient process of the same binary (a concurrent `status`, `snapshot`,
+    // or another `start` about to forward) is younger than the menu-bar instance. Before the caller,
+    // because an instance that is itself still booting sees only such younger processes, and adopting
+    // one would forward its own launch to a process that never listens, then exit (R32). A candidate
+    // whose start time can't be read has just exited and is skipped.
     static func residentInstance() -> pid_t? {
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
+        guard let ownStart = ProcessProbe.startTime(of: getpid()) else {
+            fputs("co-awake: could not read this process's start time; treating nobody as resident.\n", stderr)
+            return nil
+        }
         return ProcessProbe.oldestMatch(ownName, skipping: { pid in
-            ProcessProbe.arguments(of: pid)?.dropFirst().contains("--extra") == true
+            guard let started = ProcessProbe.startTime(of: pid) else { return true }
+            return started >= ownStart
         })?.pid
     }
 
@@ -4839,10 +4807,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Before anything reads or writes persisted state: the one-time silent move out of the
         // pre-rename directory (R26). GUI-only by construction — the headless paths never get
-        // here, and `status` must stay read-only (§ 8.3). Extra instances never migrate or touch legacy dirs.
-        if !config.extraInstance {
-            StateStore.migrateLegacyDirectoryIfNeeded()
-        }
+        // here, and `status` must stay read-only (§ 8.3).
+        StateStore.migrateLegacyDirectoryIfNeeded()
 
         NSApp.setActivationPolicy(.accessory)
 
@@ -4957,9 +4923,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         refreshPresetSelectionState()
         updateDisplaySlot()        // configure the status item for the initial display mode
         refreshSourceListState()
-        if !config.extraInstance {
-            setupSignalHandler()
-        }
+        setupSignalHandler()
         // caffeinate exited on its own → an armed window elapsed. Drop the window and let the UI fall
         // back to Off; the Mac is free to sleep from here. This is the whole timed release.
         sleepPreventer.onWindowExpired = { [weak self] in
@@ -5510,8 +5474,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             // the user turned off, and a pid outlives the intent that bound it.
             keepAwakeBoundPID: sleepPreventer.isEnabled
                 ? keepAwakeBoundPID.flatMap { ProcessProbe.isAlive($0) ? $0 : nil }
-                : nil,
-            extraInstance: config.extraInstance
+                : nil
         )
         guard let command = Restarter.restartCommand(mode: mode, appArguments: arguments, uid: getuid()),
               Restarter.spawnRestart(command: command) else {
@@ -7392,7 +7355,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // runs on every thermal/battery/power notification: those change the RUNNING state, not the intent,
     // and would write to disk for nothing.
     private func persistState() {
-        guard !config.extraInstance else { return }
         StateStore.save(
             PersistedState(
                 version: StateStore.currentVersion,

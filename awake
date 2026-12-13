@@ -88,7 +88,6 @@ compile_if_stale() {
 main() {
   local script_dir launcher_path swift_module_cache
   local launch_detached=1
-  local allow_extra=0
   local log_file pid arg rc log_json
   local -a passthrough_args swift_cmd existing_pids
 
@@ -166,11 +165,6 @@ main() {
       --foreground)
         launch_detached=0
         ;;
-      --extra)
-        # The binary needs it too: it runs its own resident check before booting a GUI.
-        allow_extra=1
-        passthrough_args+=("$arg")
-        ;;
       *)
         passthrough_args+=("$arg")
         ;;
@@ -180,39 +174,38 @@ main() {
   # The singleton guard, ahead of the compile, so a second `start` costs a pgrep rather than a full
   # swiftc run — and, when the source is stale, so it can't start a second build racing the one
   # whose gap it wandered into.
-  if (( ! allow_extra )); then
-    # Match the compiled binary by its path — `/CoAwareness` followed by a space (it has args) or
-    # end-of-line (no args). The trailing `( |$)` keeps this from matching an editor holding
-    # `CoAwake.swift` open, or a `swiftc`/`swift` build of the source. (The interpreted
-    # `swift …/CoAwake.swift` fallback, used only when swiftc fails, is intentionally not
-    # singleton-guarded.) pgrep -f excludes its own process; the lowercase launcher path
-    # `awake` never matches this pattern.
-    #
-    # `-U "$(id -u)"` scopes the search to the calling user: plain `pgrep -f` sees every user's
-    # processes, so with fast user switching this refused user B's *first* launch by naming a PID in
-    # user A's session — one B can't see, click, or kill. The guard means "don't stack instances in
-    # *my* menu bar", and the menu bar is per-session.
-    existing_pids=($(pgrep -U "$(id -u)" -f "/CoAwake( |$)" || true))
-    if [[ ${#existing_pids[@]} -gt 0 ]]; then
-      # `start` is idempotent: with an instance up, the settings go to it instead of a second one.
-      # No compile on this path — the resident process is the previous build, and the binary on disk
-      # was built from it. --foreground has no live meaning, so it is refused rather than dropped.
-      if (( ! launch_detached )); then
-        print -u2 "$APP_CMD_NAME: --foreground only takes effect when an instance starts, and one is running (PID: ${existing_pids[*]}). Quit it first, or pass --extra for a second instance. Nothing was changed."
-        exit 1
-      fi
-      if [[ ! -x "$swift_bin" ]]; then
-        print -u2 "$APP_CMD_NAME: an instance is running but there is no binary to reach it with; build one with \`$APP_CMD_NAME build\`."
-        exit 2
-      fi
-      # Run as a child, not exec'd: exit 3 means the instance pgrep saw is gone by the time the binary
-      # looked, and the launch below is then the right answer rather than a GUI attached to this shell.
-      rc=0
-      CO_AWAKE_BIN_NAME="$APP_CMD_NAME" CO_AWAKE_FORWARD_ONLY=1 \
-        "$swift_bin" start "${passthrough_args[@]}" || rc=$?
-      if (( rc != 3 )); then
-        exit $rc
-      fi
+  #
+  # Match the compiled binary by its path — `/CoAwake` followed by a space (it has args) or
+  # end-of-line (no args). The trailing `( |$)` keeps this from matching an editor holding
+  # `CoAwake.swift` open, or a `swiftc`/`swift` build of the source. (The interpreted
+  # `swift …/CoAwake.swift` fallback, used only when swiftc fails, is intentionally not
+  # singleton-guarded.) pgrep -f excludes its own process; the lowercase launcher path
+  # `awake` never matches this pattern.
+  #
+  # `-U "$(id -u)"` scopes the search to the calling user: plain `pgrep -f` sees every user's
+  # processes, so with fast user switching this refused user B's *first* launch by naming a PID in
+  # user A's session — one B can't see, click, or kill. The guard means "don't stack instances in
+  # *my* menu bar", and the menu bar is per-session.
+  existing_pids=($(pgrep -U "$(id -u)" -f "/CoAwake( |$)" || true))
+  if [[ ${#existing_pids[@]} -gt 0 ]]; then
+    # `start` is idempotent: with an instance up, the settings go to it instead of a second one.
+    # No compile on this path — the resident process is the previous build, and the binary on disk
+    # was built from it. --foreground has no live meaning, so it is refused rather than dropped.
+    if (( ! launch_detached )); then
+      print -u2 "$APP_CMD_NAME: --foreground only takes effect when an instance starts, and one is running (PID: ${existing_pids[*]}). Quit it first. Nothing was changed."
+      exit 1
+    fi
+    if [[ ! -x "$swift_bin" ]]; then
+      print -u2 "$APP_CMD_NAME: an instance is running but there is no binary to reach it with; build one with \`$APP_CMD_NAME build\`."
+      exit 2
+    fi
+    # Run as a child, not exec'd: exit 3 means the instance pgrep saw is gone by the time the binary
+    # looked, and the launch below is then the right answer rather than a GUI attached to this shell.
+    rc=0
+    CO_AWAKE_BIN_NAME="$APP_CMD_NAME" CO_AWAKE_FORWARD_ONLY=1 \
+      "$swift_bin" start "${passthrough_args[@]}" || rc=$?
+    if (( rc != 3 )); then
+      exit $rc
     fi
   fi
 

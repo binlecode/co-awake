@@ -314,7 +314,7 @@ caffeinate -i -w "$PID"                                                # Agent �
 
 **设置旗标**（启动时或对运行中实例都有效）：`--preset`、`--display`、`--load-source`、`--keep-awake`（`off` / `on` / 带单位的时长如 `30m`、`1h30m`，最长 24h；初次启动时传入非法或裸数字会发出警告并以 Keep Awake 关闭状态启动，转发给运行中实例时则严格报错拒绝）、`--keep-awake-pid`、`--battery-threshold`（整数百分比 6–100 或 `off`）。每个旗标都有对应环境变量 `CO_AWAKE_<FLAG>`，旗标优先。
 
-**仅启动时有效**：`--speed-multiplier`、`--show-all-sources`、`--no-update-check`、`--foreground`、`--extra`（再起一个实例，该实例不写 `state.json`）。
+**仅启动时有效**：`--speed-multiplier`、`--show-all-sources`、`--no-update-check`、`--foreground`。
 
 ---
 

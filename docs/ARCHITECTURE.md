@@ -123,7 +123,7 @@ Execution is governed by the `co-awake` zsh script: verb dispatch, the singleton
  +------------------------+     +------------------------+   +------------------------+
  | binary built?          |     | compile_if_stale       |   | singleton guard:       |
  | yes: exec it, argv     |     | exit 0, or 1 if swiftc |   | pgrep -U <uid>         |
- |      unchanged         |     | failed; starts nothing |   | (skipped with --extra) |
+ |      unchanged         |     | failed; starts nothing |   |                        |
  | no:  exit 2, name      |     +------------------------+   +-----------+------------+
  |      `build`           |                                              |
  +------------------------+                               +--------------+--------------+
@@ -1128,7 +1128,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 - **Fail-Silent:** Corrupt, missing, or unwritable files fall back to system defaults without surfacing dialogs.
 - **Atomic Persistence:** `data.write(to:options: .atomic)` — Foundation writes a temp file and renames it into place.
-- **Single-Writer Rule:** `persistState()` is the sole disk writer, assembling memory state atomically to avoid race conditions. An instance launched with `--extra` never writes `state.json` (§ 8.4), leaving the resident instance as the single writer.
+- **Single-Writer Rule:** `persistState()` is the sole disk writer, assembling memory state atomically to avoid race conditions. There is one resident instance per user (§ 8.4), so there is one writer.
 - **Rename Migration:** On GUI launch only — never on the `status` path, which must stay read-only (§ 8.3) — `StateStore` moves a pre-rename `Application Support/menubar-load-runner/` directory into `co-awake/` when, and only when, the new directory is absent. Never merged, never repeated; failure stays fail-silent like everything else here.
 
 ### 8.3 The `status` Query
@@ -1262,7 +1262,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 |---|---|
 | Reply | One line on stdout: `{"action":"started","pid":N,"log":"<path>"}` (launcher, detached) · `{"action":"forwarded","pid":N}` · `{"action":"unchanged","pid":N}` (resident, no settings given). No line with `--foreground` — stdout then belongs to the app |
 | Exit | `0` started, forwarded or unchanged · `1` usage error, a refused value, or a launch-only flag while resident · `2` resident but no binary to reach it with (launcher) · `3` private between launcher and binary: the forward-only run found nobody left, and the launcher launches instead |
-| Settings vs launch-only | Settings (`--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`, `--battery-threshold`) apply at launch or live. A launch-only flag (`--speed-multiplier`, `--show-all-sources`, `--no-update-check`, `--foreground`) while resident is exit 1 and nothing in the same call is applied — all or nothing, so `forwarded` never reports a half-done request. `--extra` skips the resident check and always launches |
+| Settings vs launch-only | Settings (`--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`, `--battery-threshold`) apply at launch or live. A launch-only flag (`--speed-multiplier`, `--show-all-sources`, `--no-update-check`, `--foreground`) while resident is exit 1 and nothing in the same call is applied — all or nothing, so `forwarded` never reports a half-done request |
 | Environment | Flag over env, on both paths. Only settings that were given are forwarded, never defaults. Launch-only env (`CO_AWAKE_SHOW_ALL`, `CO_AWAKE_UPDATE_CHECK`) is read at launch only |
 | `forwarded` means sent | The signal is one-way. The one check only the instance can make — whether this Mac can read the requested source — happens after the reply; a refusal there is a stderr line in the instance's log, and the current source stays |
 
@@ -1272,9 +1272,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **`SIGUSR1` before anyone is listening.** The signal's default action terminates the process. Every entry path sets it to ignored as its first statement, so a process picked as the target while it is still booting — or one that is not a GUI at all — survives. The GUI drains the spool as soon as its dispatch source is live, so a forward that arrived during boot is applied, not lost. A file sent before the receiving process started (`sentAt` against `ProcessProbe.startTime`) was meant for an instance that has exited, and is discarded rather than applied to its successor.
 
-**Target: the oldest instance.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard. The transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` about to forward — are always younger than the menu-bar instance, where the newest match would pick exactly those.
-
-**An `--extra` instance is never the target.** It installs no `SIGUSR1` handler and never drains the spool (both belong to the single writer), so a forward to it would reply `forwarded` and be dropped. Candidates whose argv (`KERN_PROCARGS2`, unprivileged for the user's own processes) carries `--extra` are skipped before the oldest-wins tie-break. With only extras up, nobody is resident: the binary launches, or under `CO_AWAKE_FORWARD_ONLY=1` exits 3 and the launcher launches. Reopen when an extra instance must accept live settings.
+**Target: the oldest instance that started before the caller.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard, skipping every candidate whose `ProcessProbe.startTime(of:)` is not earlier than the caller's own. Oldest, because the transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` about to forward — are always younger than the menu-bar instance. Before the caller, because an instance that is itself still booting sees only such younger processes; adopting one forwards its own launch to a process that never listens, and the booting instance exits with nothing left resident. A candidate whose start time cannot be read has just exited and is skipped.
 
 | Not covered | Why not | Protected invariant | Reopen when |
 |---|---|---|---|
@@ -1284,7 +1282,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Two `start`s in the same instant with nothing resident | Both pass the guard and both launch — the same window the guard always had, a few ms between `pgrep` and the new process appearing. Closing it needs a lock held across exec, which the daemon-free path does not have | Guard before compile | Observed in practice |
 | The launcher/binary race (exit 3) under test | Hitting the window on purpose needs a hook that delays the binary between the launcher's `pgrep` and its own probe — a hook that changes behaviour under test | No behaviour-changing test hooks | — |
 
-**Verification.** `tests/qa.sh` §2: each retired spelling is refused with its replacement, and the forward-only run with nobody resident exits 3. §3k against a live check-build instance: a setting reaches the instance's own state file; a bare `start` is `unchanged` with one process; a launch-only flag leaves the state file byte-identical; a bad value spools nothing; three concurrent forwards all land; a forward into a booting instance is applied and the instance survives; with only an `--extra` instance up, a forward-only run exits 3 and spools nothing. §6: a second launcher `start` forwards without compiling, and `--foreground` is refused.
+**Verification.** `tests/qa.sh` §2: each retired spelling is refused with its replacement, and the forward-only run with nobody resident exits 3. §3k against a live check-build instance: a setting reaches the instance's own state file; a bare `start` is `unchanged` with one process; a launch-only flag leaves the state file byte-identical; a bad value spools nothing; three concurrent forwards all land; a forward into a booting instance is applied and the instance survives; a booting instance with a younger, frozen process of its own name alive boots instead of forwarding to it. §6: a second launcher `start` forwards without compiling, and `--foreground` is refused.
 
 ---
 
@@ -1362,7 +1360,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
 
 | Subsystem | Hard Invariant | Architectural Rationale |
 |---|---|---|
-| **Process Model** | One resident instance per UID (`pgrep -U`); a second `start` forwards to it | Prevents duplicate menu bar status items across repeated launches while supporting Fast User Switching; `--extra` is the only way to a second instance (§ 8.4). |
+| **Process Model** | One resident instance per UID (`pgrep -U`); a second `start` forwards to it | Prevents duplicate menu bar status items across repeated launches while supporting Fast User Switching (§ 8.4). |
 | **SMC Access** | Exactly one `io_connect_t` instance | `SMCClient.shared` holds process-lifetime connection without opening redundant kernel handles. |
 | **Private API** | `IOReport` bound only by `dlopen`/`dlsym`, never linked | The one unheadered API in the build. Runtime binding keeps the zero-dependency single-file compile intact and makes every absence (dylib, symbol, group, rail) a clean `isAvailable == false` instead of a launch failure (§ 4.5). |
 | **Sleep Assertion** | Hard 5% critical battery floor | Sleep assertions unconditionally terminate at $\le 5\%$ battery, protecting laptop hardware from deep discharge (§ 7.2). |
@@ -1436,7 +1434,6 @@ The first argument is a verb; omitted, or a flag, means `start`. Settings apply 
 | `--show-all-sources` | off | Flag | Launch-only: samples every reader even while the menu is closed | binary |
 | `--no-update-check` | off | Flag | Launch-only: no release-tag probe at launch (§ 9.2) | binary |
 | `--foreground` | detached | Flag | Launch-only: stays attached to the shell instead of nohup detach | launcher |
-| `--extra` | off | Flag | Skips resident check: launches another instance; that instance never writes `state.json` (§ 8.2) | launcher & binary |
 | `-h` / `--help` | — | Flag, any position | The one help text, generated by the binary; lists no preset | binary (launcher execs it) |
 
 *No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Retired spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word, `CO_AWAKE_PATH`, `CO_AWAKE_LABEL`) are exit 1 with the replacement named.
