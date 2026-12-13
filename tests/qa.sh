@@ -1292,16 +1292,31 @@ sleep 0.05; $BIN --display value >/dev/null 2>&1; sleep 2
 sk "a forward into a booting instance is applied, and it survives" \
    "$(kill -0 $app 2>/dev/null && [ "$(setting settings.displayMode)" = value ] && echo 1 || echo 0)" "displayMode=$(setting settings.displayMode)"
 wait $app
-# An --extra instance never drains the spool, so it must never be picked as the target: with only an
-# extra up there is nobody resident, and the forward-only run says so (exit 3) instead of reporting
-# `forwarded` for a request nobody will apply. Nothing is spooled, and the extra is left running.
+# R32: a booting instance must never adopt a YOUNGER process of its own name as the resident. The
+# race is made deterministic with SIGSTOP, no hook: the victim stops itself before exec (its start
+# time is the fork, so it is the older process), a `snapshot` of the same binary is frozen once it
+# runs under the check-build name, and only then does the victim continue into its boot. It must
+# boot (stay alive) and spool nothing, rather than forward its launch to the frozen snapshot and exit.
 rm -rf "$SK"; mkdir -p "$SK"
-CO_AWAKE_EXIT_AFTER=5 $BIN --extra --no-update-check >/dev/null 2>&1 & app=$!
-sleep 2
-CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; rc=$?
-spool=$(ls -A "$SK/intents" 2>/dev/null)
-sk "an --extra instance is not a forward target (forward-only exits 3, nothing spooled)" \
-   "$([ "$rc" = 3 ] && [ -z "$spool" ] && kill -0 $app 2>/dev/null && echo 1 || echo 0)" "rc=$rc spool=$spool"
+state_of(){ ps -p "$1" -o state= 2>/dev/null | tr -d ' '; }
+CO_AWAKE_EXIT_AFTER=6 sh -c 'kill -STOP $$; exec "$@"' sh $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
+for _ in $(seq 50); do case "$(state_of $app)" in T*) break ;; esac; sleep 0.02; done
+$BIN snapshot >/dev/null 2>&1 & young=$!
+for _ in $(seq 100); do ps -p $young -o comm= 2>/dev/null | grep -q 'awake-check$' && break; sleep 0.005; done
+kill -STOP $young 2>/dev/null
+if case "$(state_of $app)" in T*) true ;; *) false ;; esac \
+   && case "$(state_of $young)" in T*) true ;; *) false ;; esac \
+   && ps -p $young -o comm= 2>/dev/null | grep -q 'awake-check$'; then
+  kill -CONT $app; sleep 3
+  spool=$(ls -A "$SK/intents" 2>/dev/null)
+  sk "a booting instance does not forward to a younger process of its own name (R32)" \
+     "$(kill -0 $app 2>/dev/null && [ -z "$spool" ] && echo 1 || echo 0)" \
+     "victim alive=$(kill -0 $app 2>/dev/null && echo yes || echo no) spool=$spool"
+else
+  echo "  NOTE [R32 case could not freeze both processes (victim=$(state_of $app) young=$(state_of $young)); not observed]"
+  kill -CONT $app 2>/dev/null
+fi
+kill -CONT $young 2>/dev/null; wait $young 2>/dev/null
 wait $app
 unset CO_AWAKE_STATE_FILE CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
