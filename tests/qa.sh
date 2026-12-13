@@ -19,8 +19,9 @@
 #             they need an active WindowServer (GUI) session. Fine on a logged-in Mac; best-effort on
 #             hosted runners.
 #   launcher  §6 launcher wrapper: singleton guard, `build`, and the build's safety against a
-#             live instance. Disruptive: calls `pkill CoAwake`, so it STOPS any running
-#             instance (incl. a login-item one). Opt-in only.
+#             live instance. Opt-in only. Stops only the processes it started; with any CoAwake
+#             instance already resident (login item, a hand-started ./awake) it prints NOTE and
+#             runs nothing, since the guard would answer every start with that instance.
 #   manual    what no hook can reach: the menu clicks (no agent can drive an NSMenu here) and how the
 #             rows LOOK. Never scripted, and never faked either — a case that cannot be observed
 #             prints NOTE, which is an unanswered question, not a pass.
@@ -1454,12 +1455,18 @@ skip "§5 reader readouts [gui]" "GUI tier not selected (--core); needs a Window
 fi
 
 # --- §6 Launcher wrapper [launcher] (opt-in; disruptive) -------------------
-if [ "$RUN_LAUNCHER" = 1 ]; then
-  section "§6 launcher wrapper + singleton [launcher — stops running instances]"
-  # Every pgrep/pkill here is `-U "$(id -u)"`-scoped to match the launcher's guard: the poll has to
-  # observe the same process set the guard does, and a QA run must never signal another account's
-  # instance on a machine with fast user switching.
-  pkill -U "$(id -u)" -f 'CoAwake' 2>/dev/null; sleep 1
+# The launcher's guard matches the repo binary and an installed one alike (`/CoAwake( |$)`), so a
+# resident instance would answer every start below. This section never signals a process it did not
+# start: with one resident it reports NOTE and runs nothing. Every pgrep here is `-U "$(id -u)"`-scoped
+# to observe the same process set the guard does.
+launcher_resident=""
+[ "$RUN_LAUNCHER" = 1 ] && launcher_resident=$(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' ')
+if [ -n "$launcher_resident" ]; then
+  section "§6 launcher wrapper + singleton [launcher]"
+  echo "  NOTE [a CoAwake instance is resident (pid ${launcher_resident% }); §6 stops only what it started,"
+  echo "        so it ran nothing — stop that instance, re-run, then restore it]"
+elif [ "$RUN_LAUNCHER" = 1 ]; then
+  section "§6 launcher wrapper + singleton [launcher]"
   CO_AWAKE_EXIT_AFTER=3 ./awake --foreground --load-source memory 2>&1 | tail -1
 
   # `build` is the in-app updater's build step: it must produce the binary and start NOTHING.
@@ -1473,10 +1480,12 @@ if [ "$RUN_LAUNCHER" = 1 ]; then
 
   # Launch the "victim" instance with a generous self-exit window (a long QA run leaves the machine
   # busy, and the rebuild below adds a compile, so a short EXIT_AFTER could fire before the checks
-  # complete), then poll up to ~10s for it to finish AppKit init and register. pkill cleans up after.
-  CO_AWAKE_EXIT_AFTER=90 ./awake --load-source memory >/dev/null 2>&1
-  for _ in $(seq 10); do pgrep -U "$(id -u)" -f "/CoAwake( |$)" >/dev/null && break; sleep 1; done
-  victim=$(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | head -1)
+  # complete). Its pid comes from the launcher's own `started` reply (nohup execs the binary, so it is
+  # the instance itself), which is the one pid the cleanup below may signal.
+  out=$(CO_AWAKE_EXIT_AFTER=90 ./awake --load-source memory 2>/dev/null)
+  victim=$(printf '%s' "$out" | sed -n 's/.*"action":"started","pid":\([0-9][0-9]*\).*/\1/p')
+  [ -n "$victim" ] || { echo "  FAIL victim launch (want a started reply, got: $out)"; total_fail=$((total_fail+1)); }
+  sleep 2
 
   # The guard runs BEFORE the compile, so a second `start` costs a pgrep and leaves the binary
   # alone — it forwards to the victim instead of launching. Asserted on the binary's mtime with the
@@ -1494,7 +1503,8 @@ if [ "$RUN_LAUNCHER" = 1 ]; then
   [ "$(stat -f %m CoAwake)" = "$before" ] \
     && echo "  PASS forwarding start did not compile" \
     || { echo "  FAIL forwarding start rebuilt the binary (guard runs after the compile)"; total_fail=$((total_fail+1)); }
-  out=$(./awake --foreground 2>&1); rc=$?
+  # Bounded: a broken refusal would otherwise run a foreground app with no exit window and hang the gate.
+  out=$(CO_AWAKE_EXIT_AFTER=5 ./awake --foreground 2>&1); rc=$?
   [ "$rc" = 1 ] \
     && echo "  PASS --foreground refused while an instance runs" \
     || { echo "  FAIL --foreground beside a live instance (rc=$rc, got: $out)"; total_fail=$((total_fail+1)); }
@@ -1531,7 +1541,10 @@ if [ "$RUN_LAUNCHER" = 1 ]; then
     && echo "  PASS live instance survives a rebuild (pid $victim)" \
     || { echo "  FAIL live instance died during build (pid ${victim:-none})"; total_fail=$((total_fail+1)); }
 
-  pkill -U "$(id -u)" -f 'CoAwake' 2>/dev/null
+  if [ -n "$victim" ]; then
+    kill "$victim" 2>/dev/null
+    for _ in $(seq 10); do kill -0 "$victim" 2>/dev/null || break; sleep 0.5; done
+  fi
 else
   skip "§6 launcher wrapper [launcher]" "disruptive — re-run with: tests/qa.sh --launcher"
 fi

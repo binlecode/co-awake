@@ -10,7 +10,7 @@
 #                        §5 reader readouts · §4 error paths. Boot NSApplication + NSStatusItem,
 #                        so they need a WindowServer session. Hosted runners are not guaranteed one,
 #                        so this job is informational (continue-on-error) — it never blocks merge.
-#   NOT in CI (manual)   §6 launcher/singleton (disruptive: pkill) and the menu walk. Run locally
+#   NOT in CI (manual)   §6 launcher/singleton (needs no resident instance) and the menu walk. Run locally
 #                        when ADLC.md § 4 says (the launcher tier only with Master approval).
 name: CI
 

@@ -9,11 +9,11 @@
 | 拍板点 | 拍什么 |
 |---|---|
 | 单向门 PLAN | `docs/PLAN-<topic>.md` 批准，锁定其 SHA 后才写代码。单向门 = CLI 动词/旗标/输出 Schema（`CHANGELOG.md` 顶部 Public API）、`state.json` Schema、5% 电量底线与电量释放语义、遥测无特权边界、对外发布面（cover 页、安装器协议） |
-| 流程变更 | 改 `ADLC.md`、`.githooks/`、门禁脚本 `tests/qa.sh`（任何改动，不止档位选择器）或 `.github/workflows/ci.yml`：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批 |
+| 流程变更 | 改 `ADLC.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的**门禁骨架**（档位选择器、`section`/`skip`/PASS·FAIL·NOTE 计数与判定、退出码、清理与宿主态哨兵、§6 的进程安全规则）：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批。新增或修改测试用例本身是普通变更，按下文独立审校即可 |
 | 对外 / 破坏性动作 | `git push`；`publish-cover` 线上部署；本机 `install.sh --login` 常驻升级 |
 | 审校僵局 | 第 2 轮审校后仍 `BLOCKED` |
 
-**`tests/qa.sh --launcher` 只由 Master 本人在终端手动执行。** 它的清理按进程名 `pkill CoAwake`，违反全局规则「只杀自己启动的 PID」；Agent 任何情况下都不执行（口头授权也不行）。需要启动器证据时，由 Master 跑完把日志交给 Agent。
+**`tests/qa.sh --launcher` 只信号它自己启动的 PID。** 已有任何 `CoAwake` 常驻实例（登录项或手启）时，§6 输出 `NOTE` 并什么都不跑；Agent 可以执行它，但不得为让它跑起来而停掉常驻实例。需要在本机常驻实例停掉后取证时，由 Master 停实例、跑完再恢复（`launchctl kickstart gui/$(id -u)/com.binle.coawake`），把日志交给 Agent。
 
 **PLAN 准入：** 仅当改动是单向门**且**有多种可行设计时写 `docs/PLAN-<topic>.md`（无 critic 轮，Master 直接批）。机械改动、局部修复、实现细节直接进变更集。完工同一变更集里：裁决吸收入 `docs/ARCHITECTURE.md`（现行态 + why + 重开条件），`git rm` PLAN，销 `docs/ROADMAP.md` 对应 `R<n>` 行。
 
@@ -67,7 +67,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 |---|---|---|---|
 | `tests/qa.sh --core` | 每个变更集；发版提交上再跑一次 | 工作树编出的真二进制：零警告编译、CLI 解析、`snapshot`/`status`/`presets`、`VERSION`↔`--help`↔`CHANGELOG.md`↔cover 模板一致；§2d 在临时裸仓真 `git push` 驱动 `.githooks/pre-push` | 退出码 0 = 全 PASS |
 | `tests/qa.sh`（core + gui） | 触及 GUI/菜单/动画/电量/热压/持久化/状态栏行为，以及每次发版前 | 同上 + 真启动实例；需活跃 WindowServer，全局单份 | 退出码 0 且无涉改动的 `NOTE` |
-| `tests/qa.sh --launcher` | 改 `awake` 启动器时；**仅 Master 本人手动执行**（§1），Agent 只读其日志 | 单例守卫、`build` 原子替换 | Master 交付的日志，退出码 0 |
+| `tests/qa.sh --launcher` | 改 `awake` 启动器时（§1：只信号自己启动的 PID，有常驻实例则 `NOTE`） | 单例守卫、`build` 原子替换 | 退出码 0 且 §6 无 `NOTE`；`NOTE` 即未取证 |
 | 人工菜单走查 | 改 `NSMenu` 排布/文案 | 真实菜单 | 人记录的前后 diff |
 | `.githooks/pre-push` | 每次 push，自动 | 本次推送的 ref 更新：推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 必须在同一次推送，或已在真实推送目标且未被同一次推送删除，解引用后等于推送的 `main` SHA（实现细节见钩子文件头） | `tests/test-pre-push-hook.sh`（随 `tests/qa.sh --core` 跑）在临时裸仓真 `git push`，红例另证远端 ref 未动：未改 VERSION 绿 · 漏 tag 红 · tag 同 SHA 绿 · tag 指旧提交红 · tag 已在远端绿 · 同推删 tag 红 · tag 只在拉取地址不在推送目标红 · tag 只在推送目标绿 · 本地对象替换伪造 VERSION 红 |
 | GitHub Actions `ci.yml` | 手动 `workflow_dispatch`（自动触发已关，省 macOS 配额） | core 必过，gui 尽力 | 不作本地门禁的替代 |

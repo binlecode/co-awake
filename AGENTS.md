@@ -58,7 +58,7 @@ swiftc -O -strict-concurrency=complete CoAwake.swift -o tmp/coaware-check  # 快
 # 自动化测试门禁
 tests/qa.sh --core               # 核心门禁（不依赖 WindowServer）
 tests/qa.sh                      # core + gui（需活跃 WindowServer；全局只能一份在跑）
-tests/qa.sh --launcher           # 按名 pkill 常驻实例：仅 Master 本人手动执行，Agent 绝不执行（ADLC.md §1）
+tests/qa.sh --launcher           # 启动器档：只杀自己启动的 PID；有常驻实例时 NOTE 不跑，Agent 不得为此停常驻实例（ADLC.md §1）
 
 # 常用调试钩子（无侵入可观测性，参数全集见 docs/ARCHITECTURE.md §11.3）
 CO_AWAKE_EXIT_AFTER=5 ./tmp/coaware-check --load-source memory           # 运行 5s 自行退出
