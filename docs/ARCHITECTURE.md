@@ -23,8 +23,7 @@ All repository documentation lives in `docs/`. The repository root holds only `R
    |                              facts-only, dated evidence outside the ADLC landing chain.
    +-- PLAN-<topic>.md            Active feature / issue design and implementation plans;
    |                              distilled into ARCHITECTURE.md upon landing, then `git rm` deleted.
-   +-- HANDOFF-<topic>.md         Context for another thread's in-progress work; `git rm` deleted by
-   |                              whichever thread acts on it.
+   +-- HANDOFF-<topic>.md         Context for another thread's in-progress work (lifecycle: ADLC.md §2).
    +-- media/                     Public landing page (media/cover.html) and visual assets.
    +-- .agents/skills/<name>/    Agent-executable operational workflows (build-visuals, etc.; symlinked from .claude/skills).
 ```
@@ -37,7 +36,7 @@ All repository documentation lives in `docs/`. The repository root holds only `R
 | **Plan / Proposal** | `docs/PLAN-<topic>.md` | Active feature design, options, and verification checklist. **Absorbed into `docs/ARCHITECTURE.md` upon landing, then immediately deleted (`git rm`)**. |
 | **As-Built Architecture** | `docs/ARCHITECTURE.md` | Canonical description of what the code actually is, system boundaries, architectural decisions, and declined proposals with rationale. Updated only after code lands and stabilizes. |
 | **User Manual** | `docs/RUNBOOK-user-manual.md` | Lives with the system. Task-oriented usage for people (menu bar) and agents (`snapshot`, `status`): scenarios, interpretation of readings, CLI cheat sheet, FAQ. Explains *when and how to use* what this document specifies; mechanism and rationale stay here, and the flag reference stays in `awake --help`. |
-| **Thread Handoff** | `docs/HANDOFF-<topic>.md` | Transient. Re-verify commands with expected SHAs, changes made outside the receiving branch, rebase conflicts and their resolution, rulings in force; open obligations stay in `docs/ROADMAP.md` or a PLAN and are only pointed to. Whichever thread acts on it, from any agent, deletes it (`git rm`) in that same change set. Global rule: `~/.agents/docs/ARCH-doc-taxonomy.md` §3.4. |
+| **Thread Handoff** | `docs/HANDOFF-<topic>.md` | Transient. Placement and deletion: `ADLC.md` §2; content: `~/.agents/docs/ARCH-doc-taxonomy.md` §3.4. |
 | **External Research** | `docs/RESEARCH-<topic>.md` | Public surveys and external benchmarks. Does not enter the ADLC landing cycle; retained as dated evidence. |
 
 - **Strict Document Kinds:** No invented prefixes (`REPORT-`, `DESIGN-`, `TODO-`, `LESSONS`, `RUNBOOK-`, `JOURNAL`).
