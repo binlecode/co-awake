@@ -21,7 +21,7 @@
 
 ## 2. 固定对象与工作方式
 
-**单人仓，worktree 按需。** 小改可直接在主工作区 `main` 上做；有并发会话或需要审校隔离时，开旁置 `../co-awake-wt-<slug>`，以 `git merge --ff-only` 落回 `main`（历史保持线性），会话结束前落地或移交后 `git worktree remove`。**`tests/qa.sh` 的 gui 档全局只能一份在跑**：各 worktree 都编出同名 `tmp/awake-check`，§3k `count()` 按 `pgrep -f "awake-check( |$)"` 计数，两份并跑会互相串数、假红或假绿。`--core` 档无此限制。
+**单人仓，worktree 按需。** 小改可直接在主工作区 `main` 上做；有并发会话或需要审校隔离时，开旁置 `../co-awake-wt-<slug>`，以 `git merge --ff-only` 落回 `main`（历史保持线性），会话结束前落地或移交后 `git worktree remove`。移交写 `docs/HANDOFF-<topic>.md`（不写 `tmp/`，也不写进对方 worktree），随正常交付落到 `main`；任一线程、任一 Agent 处理完它，就在同一变更集里 `git rm`。**`tests/qa.sh` 的 gui 档全局只能一份在跑**：各 worktree 都编出同名 `tmp/awake-check`，§3k `count()` 按 `pgrep -f "awake-check( |$)"` 计数，两份并跑会互相串数、假红或假绿。`--core` 档无此限制。
 
 每一步作用在钉死的 SHA 上，不在漂移的分支名上：
 
