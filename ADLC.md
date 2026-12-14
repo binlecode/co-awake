@@ -13,7 +13,7 @@
 | 对外 / 破坏性动作 | `git push`；`publish-cover` 线上部署；本机 `install.sh --login` 常驻升级 |
 | 审校僵局 | 第 2 轮审校后仍 `BLOCKED` |
 
-**`tests/qa.sh --launcher` 只由 Master 本人在终端手动执行。** 它的清理按进程名 `pkill CoAwake`，违反 L0「只杀自己启动的 PID」；Agent 任何情况下都不执行（口头授权也不行）。需要启动器证据时，由 Master 跑完把日志交给 Agent。
+**`tests/qa.sh --launcher` 只由 Master 本人在终端手动执行。** 它的清理按进程名 `pkill CoAwake`，违反全局规则「只杀自己启动的 PID」；Agent 任何情况下都不执行（口头授权也不行）。需要启动器证据时，由 Master 跑完把日志交给 Agent。
 
 **PLAN 准入：** 仅当改动是单向门**且**有多种可行设计时写 `docs/PLAN-<topic>.md`（无 critic 轮，Master 直接批）。机械改动、局部修复、实现细节直接进变更集。完工同一变更集里：裁决吸收入 `docs/ARCHITECTURE.md`（现行态 + why + 重开条件），`git rm` PLAN，销 `docs/ROADMAP.md` 对应 `R<n>` 行。
 
