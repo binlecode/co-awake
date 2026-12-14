@@ -93,7 +93,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 
 **本机常驻升级**（Master 授权；严禁从工作区拷文件覆盖 `~/.local/share/co-awake`，只经 GitHub）：
 
-1. 升级前记下 `awake status` 的 PID 与 Keep Awake 是否为无限期。
-2. 已交付后执行 `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | BIN_DIR="$HOME/bin" bash -s -- --login`。本机启动器只链在 `~/bin/awake`（用户空间约定，见 `~/.agents/docs/ARCH-agent-toolkit.md` §3.2）；安装器默认 `BIN_DIR` 是 `~/.local/bin`，漏传会在那里再建一条链。`--login` 以默认参数重新注册登录项，此前烘焙的参数不保留；需要时之后再跑 `scripts/install-login-item.sh <args>`。
+1. 升级前记下 `awake status` 的 PID 与 Keep Awake 是否为无限期，以及 `launchctl print gui/$(id -u)/com.binle.coawake` 的 `arguments`（`CoAwake start` 之后的即烘焙参数；未注册则无）。
+2. 已交付后执行 `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | BIN_DIR="$HOME/bin" bash -s -- --login`。本机启动器只链在 `~/bin/awake`（用户空间约定，见 `~/.agents/docs/ARCH-agent-toolkit.md` §3.2）；安装器默认 `BIN_DIR` 是 `~/.local/bin`，漏传会在那里再建一条链。`--login` 以默认参数重新注册登录项，此前烘焙的参数不保留：第 1 步记下的烘焙参数非空时，随即执行 `~/.local/share/co-awake/scripts/install-login-item.sh <这些参数>` 恢复（只用安装目录的绝对路径，严禁用工作区副本，否则 launchd 常驻工作区二进制），恢复完成后再做第 3 步。
 3. 验活进程而非磁盘：`awake --help` 只读磁盘 `VERSION`，证明不了常驻进程已换新。`launchctl print gui/$(id -u)/com.binle.coawake` 须 `state = running` 且 `pid` 为新进程，`ps -p <pid> -o lstart` 为刚才。旧实例若由 CLI detached 或应用内自重启拉起（非 launchd 托管），`bootout` 杀不到它，新 `CoAwake start` 撞单例输出 `{"action":"unchanged"}` 退出，旧版继续驻留。
 4. 仍是旧 PID → `kill <old_pid>`（只杀该 PID），`launchctl kickstart gui/$(id -u)/com.binle.coawake`，再验第 3 步；原先为无限期 Keep Awake 则补 `awake --keep-awake on`。
