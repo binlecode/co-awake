@@ -124,31 +124,49 @@ main() {
   if [ "$DO_LOGIN" = "yes" ]; then
     # Keep the arguments baked into an existing login item (--preset, --load-source, --keep-awake…):
     # install-login-item.sh writes exactly the argv it is given, so calling it bare would silently
-    # reset them to defaults. ProgramArguments is "<binary> start <args…>"; a plist in any other
-    # shape stops the install instead of being guessed at.
-    local baked=() i val
+    # reset them to defaults. ProgramArguments is "<binary> start <args…>" of strings only; a plist in
+    # any other shape stops the install instead of being guessed at. Every entry is type-checked first
+    # (`plutil -extract … raw` would flatten a non-string into a plausible-looking string), and the
+    # loop ends only on plutil's "no value at that key path"; any other read failure stops the install.
+    local baked=() i val kind
     if [ -f "$PLIST" ]; then
-      val="$(plutil -extract ProgramArguments.1 raw -o - "$PLIST" 2>/dev/null)" \
-        || die "cannot read ProgramArguments from $PLIST; fix or remove it, then re-run"
-      [ "$val" = "start" ] \
-        || die "unexpected ProgramArguments in $PLIST (second entry is '$val', not 'start'); re-create it with $INSTALL_DIR/scripts/install-login-item.sh"
-      i=2
-      while val="$(plutil -extract "ProgramArguments.$i" raw -o - "$PLIST" 2>/dev/null)"; do
-        baked+=("$val")
+      local fix="re-create it with $INSTALL_DIR/scripts/install-login-item.sh, or remove it, then re-run"
+      [ "$(plutil -type ProgramArguments "$PLIST" 2>/dev/null)" = "array" ] \
+        || die "cannot read a ProgramArguments array from $PLIST; $fix"
+      i=0
+      while :; do
+        if ! kind="$(plutil -type "ProgramArguments.$i" "$PLIST" 2>&1)"; then
+          case "$kind" in *"No value at that key path"*) break ;; esac
+          die "cannot read ProgramArguments.$i from $PLIST ($kind); $fix"
+        fi
+        [ "$kind" = "string" ] || die "ProgramArguments.$i in $PLIST is a $kind, not a string; $fix"
+        val="$(plutil -extract "ProgramArguments.$i" raw -o - "$PLIST")" \
+          || die "cannot read ProgramArguments.$i from $PLIST; $fix"
+        case "$i" in
+          0) ;;
+          1) [ "$val" = "start" ] || die "ProgramArguments.1 in $PLIST is '$val', not 'start'; $fix" ;;
+          *) baked+=("$val") ;;
+        esac
         i=$((i + 1))
       done
+      [ "$i" -ge 2 ] || die "ProgramArguments in $PLIST has $i entries, not '<binary> start …'; $fix"
     fi
     info "Setting up start-at-login LaunchAgent…"
     "$INSTALL_DIR/scripts/install-login-item.sh" ${baked[@]+"${baked[@]}"}
   else
     info "Skipping start-at-login (enable later: $INSTALL_DIR/scripts/install-login-item.sh)"
-    # A registered login item keeps running the binary it started with; this run did not reload it.
-    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
-      warn "The running login item still uses the previous build. Restart it when convenient:"
-      # shellcheck disable=SC2016  # $(id -u) is intentionally literal — the user pastes this command
-      printf '    launchctl kickstart -k "gui/$(id -u)/%s"\n' "$LABEL"
-      warn "(a restart drops an indefinite or process-bound Keep Awake; re-arm it afterwards)"
-    fi
+    # A running login item keeps the binary it started with; this run did not reload it. Registered but
+    # not running (Exit from the menu) needs nothing: its next start picks up the new build.
+    local job
+    job="$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null || true)"
+    case "$job" in
+      *"state = running"*)
+        warn "The running login item still uses the previous build. Restart it when convenient:"
+        # shellcheck disable=SC2016  # $(id -u) is intentionally literal — the user pastes this command
+        printf '    launchctl kickstart -k "gui/$(id -u)/%s"\n' "$LABEL"
+        warn "(a restart re-applies the args baked into the login item, including --keep-awake; a Keep Awake armed from the menu or bound to a process is dropped — re-arm it afterwards)"
+        ;;
+    esac
   fi
 
   # --- Done ------------------------------------------------------------------

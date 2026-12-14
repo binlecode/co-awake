@@ -212,8 +212,8 @@ A per-user LaunchAgent supervising the compiled `CoAwake` Mach-O binary directly
 
 It appears under **System Settings → General → Login Items → "Allow in the Background"**. `Exit` from
 the menu quits it until the next login (no `KeepAlive`). A new release is picked up on the next start
-(`launchctl kickstart -k "gui/$(id -u)/com.binle.coawake"`); re-run the install script only to change
-the baked-in args.
+(`launchctl kickstart -k "gui/$(id -u)/com.binle.coawake"`). `install.sh --login` keeps the baked-in
+args; to change them, run `scripts/install-login-item.sh` with the new args.
 
 ## Updates
 

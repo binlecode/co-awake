@@ -86,6 +86,61 @@ chk "$rc" 1 "install.sh exits 1 on a failed build"
 chk "$([ -e "$ROOT/broken-bin/awake" ] && echo present || echo absent)" absent "no launcher link after a failed build"
 chk "$(grep -q 'Installed\.' <<<"$out" && echo y || echo n)" n "no 'Installed.' after a failed build"
 
+say "--login keeps the args baked into an existing login item"
+# Isolation: a sandbox copy of install.sh reads a fixture plist under $ROOT and prints the argv it would
+# hand to install-login-item.sh instead of running it, so no real LaunchAgent is written or registered.
+# The copy is checked before use: if the substitution did not take, these cases are skipped as FAIL.
+LOGIN_SH="$ROOT/install-login-sandbox.sh"
+cat > "$ROOT/login.sed" <<EOF
+s#^PLIST=.*#PLIST="$ROOT/login.plist"#
+s#^\( *\)"\\\$INSTALL_DIR/scripts/install-login-item.sh"#\1printf 'ARGV:[%s]\\\\n'#
+EOF
+sed -f "$ROOT/login.sed" install.sh > "$LOGIN_SH"
+# shellcheck disable=SC2016  # the pattern matches a literal $INSTALL_DIR in install.sh
+if grep -q '^ *"\$INSTALL_DIR/scripts/install-login-item.sh"' "$LOGIN_SH" || ! grep -q 'ARGV:' "$LOGIN_SH"; then
+  echo "  FAIL sandbox copy would still call install-login-item.sh; --login cases skipped"; fail=$((fail+1))
+else
+  plist(){ { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProgramArguments</key><array>\n'
+             printf '%s\n' "$@"; printf '</array></dict></plist>\n'; } > "$ROOT/login.plist"; }
+  login(){ CO_AWAKE_HOME="$ROOT/login-share/co-awake" BIN_DIR="$ROOT/login-bin" \
+             CO_AWAKE_REPO_URL="$REPO_URL" bash "$LOGIN_SH" --login </dev/null 2>&1; }
+  argv(){ grep '^ARGV:' <<<"$1" | tr '\n' ' '; }
+
+  plist '<string>/x/CoAwake</string>' '<string>start</string>' '<string>--preset</string>' \
+        '<string>a b &amp; c</string>' '<string>--keep-awake</string>' '<string>on</string>'
+  rc=0; out=$(login) || rc=$?
+  chk "$rc" 0 "--login with baked args rc=0"
+  chk "$(argv "$out")" "ARGV:[--preset] ARGV:[a b & c] ARGV:[--keep-awake] ARGV:[on] " "baked args handed back verbatim"
+
+  rm -f "$ROOT/login.plist"
+  rc=0; out=$(login) || rc=$?
+  chk "$rc" 0 "--login without a plist rc=0"
+  chk "$(argv "$out")" "ARGV:[] " "no plist: no args"
+
+  plist '<string>/x/CoAwake</string>' '<string>start</string>' '<dict><key>k</key><string>v</string></dict>'
+  rc=0; out=$(login) || rc=$?
+  chk "$rc" 1 "--login refuses a non-string entry"
+  chk "$(argv "$out")" "" "non-string entry: install-login-item.sh not reached"
+fi
+
+say "a run without --login points a running login item at kickstart"
+# Stand-in for the login item: LABEL in a sandbox copy is swapped for a gui-domain job that is running
+# right now. The hint is only printed, never executed, so the stand-in job is not touched.
+svc=$(launchctl list 2>/dev/null | awk '$1 ~ /^[0-9]+$/ && $3 ~ /^com\.apple\./ {print $3; exit}')
+job=""; [ -n "$svc" ] && job="$(launchctl print "gui/$(id -u)/$svc" 2>/dev/null || true)"
+case "$job" in
+  *"state = running"*)
+    hint(){ sed -e "s#^LABEL=.*#LABEL=\"$1\"#" install.sh > "$ROOT/install-hint-sandbox.sh"
+            CO_AWAKE_HOME="$ROOT/login-share/co-awake" BIN_DIR="$ROOT/login-bin" \
+              CO_AWAKE_REPO_URL="$REPO_URL" bash "$ROOT/install-hint-sandbox.sh" </dev/null 2>&1; }
+    out=$(hint "$svc")
+    chk "$(grep -cF "kickstart -k \"gui/\$(id -u)/$svc\"" <<<"$out")" 1 "kickstart hint names the running job"
+    out=$(hint "com.binle.coawake.install-smoke-nonexistent")
+    chk "$(grep -c 'kickstart' <<<"$out")" 0 "no hint without a registered job"
+    ;;
+  *) echo "  NOTE no running gui-domain job to stand in for the login item; hint not checked" ;;
+esac
+
 say "refusal of retired CO_AWARENESS_HOME"
 rc=0; CO_AWARENESS_HOME="$ROOT/share/co-awake" bash install.sh >/dev/null 2>&1 || rc=$?
 chk "$rc" 1 "install.sh refuses CO_AWARENESS_HOME"
