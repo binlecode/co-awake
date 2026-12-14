@@ -1,6 +1,6 @@
 # ADLC — co-awake 开发生命周期
 
-本仓唯一生命周期入口：谁拍板、什么要审、跑哪档门禁、何时算交付。L0（`~/.agents/global/AGENTS.md`）已有的规则不在此重复；敲代码时的红线在 [`AGENTS.md`](AGENTS.md)；机制与原理在 `docs/ARCHITECTURE.md`。
+本仓唯一生命周期入口：谁拍板、什么要审、跑哪档门禁、何时算交付。L0（`~/.agents/AGENTS.md`）已有的规则不在此重复；敲代码时的红线在 [`AGENTS.md`](AGENTS.md)；机制与原理在 `docs/ARCHITECTURE.md`。
 
 ## 1. 触发与拍板权责
 
