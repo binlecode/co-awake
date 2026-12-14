@@ -73,6 +73,19 @@ CO_AWAKE_HOME="$ROOT/share/co-awake" BIN_DIR="$ROOT/bin" \
   bash "$ROOT/uninstall-sandbox.sh" --yes >/dev/null 2>&1
 chk "$([ -d "$ROOT/share/co-awake" ] && echo present || echo gone)" present "left non-checkout dir intact"
 
+say "a failed build stops the install"
+# A sandbox clone of committed HEAD with CoAwake.swift broken by one extra commit: install.sh must exit
+# non-zero and must not link the launcher onto PATH or report "Installed.".
+BROKEN="$ROOT/broken-src"
+git clone --quiet "$REPO_URL" "$BROKEN"
+printf '\nthis is not swift\n' >> "$BROKEN/CoAwake.swift"
+git -C "$BROKEN" -c user.name=smoke -c user.email=smoke@invalid commit --quiet -am "break build"
+rc=0; out=$(CO_AWAKE_HOME="$ROOT/broken-share/co-awake" BIN_DIR="$ROOT/broken-bin" \
+  CO_AWAKE_REPO_URL="file://$BROKEN" bash install.sh 2>&1) || rc=$?
+chk "$rc" 1 "install.sh exits 1 on a failed build"
+chk "$([ -e "$ROOT/broken-bin/awake" ] && echo present || echo absent)" absent "no launcher link after a failed build"
+chk "$(grep -q 'Installed\.' <<<"$out" && echo y || echo n)" n "no 'Installed.' after a failed build"
+
 say "refusal of retired CO_AWARENESS_HOME"
 rc=0; CO_AWARENESS_HOME="$ROOT/share/co-awake" bash install.sh >/dev/null 2>&1 || rc=$?
 chk "$rc" 1 "install.sh refuses CO_AWARENESS_HOME"

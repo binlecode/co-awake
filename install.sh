@@ -6,8 +6,13 @@
 # This app is source-based: the launcher compiles CoAwake.swift on demand and reads
 # gifs/ + presets.json relative to the source, so the whole repo lives at a permanent path. This
 # script clones (or updates) it into ~/.local/share/co-awake, precompiles the binary,
-# symlinks the launcher onto your PATH at ~/.local/bin/co-awake, then optionally sets
-# up start-at-login via the per-user LaunchAgent.
+# symlinks the launcher onto your PATH at $BIN_DIR/awake (default ~/.local/bin/awake), then
+# optionally sets up start-at-login via the per-user LaunchAgent.
+#
+# Re-running it is the update path: it fast-forwards the checkout, rebuilds, keeps the arguments
+# already baked into an existing login item when --login reloads it, and tells you to restart a
+# login item it did not reload. Pass the same BIN_DIR on every install, update and uninstall:
+# each run only manages the link in its own BIN_DIR.
 #
 # Env overrides: CO_AWAKE_HOME (install dir), BIN_DIR (symlink dir),
 #                CO_AWAKE_REPO_URL (clone source).
@@ -21,8 +26,13 @@ set -euo pipefail
 REPO="binlecode/co-awake"
 REPO_URL="${CO_AWAKE_REPO_URL:-https://github.com/$REPO.git}"
 INSTALL_DIR="${CO_AWAKE_HOME:-$HOME/.local/share/co-awake}"
+# Default pairs with the ~/.local/share install dir (XDG user layout), is always user-writable
+# (no sudo, unlike /usr/local/bin), and is the common choice for curl|bash installers. A setup
+# with its own convention (e.g. ~/bin) overrides it with BIN_DIR on every run.
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 LAUNCHER_NAME="awake"
+LABEL="com.binle.coawake"
+PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m ✓ \033[0m %s\n' "$*"; }
@@ -92,11 +102,10 @@ main() {
   # which is sound because both come from the same commit — but it means a change to the command isn't
   # exercised by tests/install-smoke.sh until it is committed (that test clones committed HEAD).
   info "Compiling (swiftc -O)…"
-  if "$INSTALL_DIR/$LAUNCHER_NAME" build; then
-    ok "Built $INSTALL_DIR/CoAwake"
-  else
-    warn "build failed; the launcher will compile on first run instead"
-  fi
+  # A failed build stops the install: reporting "Installed." over a binary that does not build would
+  # only move the failure to the first launch or the login item, where nobody is watching.
+  "$INSTALL_DIR/$LAUNCHER_NAME" build || die "build failed in $INSTALL_DIR; fix the error above and re-run"
+  ok "Built $INSTALL_DIR/CoAwake"
 
   # --- Link onto PATH --------------------------------------------------------
   mkdir -p "$BIN_DIR"
@@ -113,10 +122,33 @@ main() {
     case "$reply" in [Yy]*) DO_LOGIN="yes" ;; esac
   fi
   if [ "$DO_LOGIN" = "yes" ]; then
+    # Keep the arguments baked into an existing login item (--preset, --load-source, --keep-awake…):
+    # install-login-item.sh writes exactly the argv it is given, so calling it bare would silently
+    # reset them to defaults. ProgramArguments is "<binary> start <args…>"; a plist in any other
+    # shape stops the install instead of being guessed at.
+    local baked=() i val
+    if [ -f "$PLIST" ]; then
+      val="$(plutil -extract ProgramArguments.1 raw -o - "$PLIST" 2>/dev/null)" \
+        || die "cannot read ProgramArguments from $PLIST; fix or remove it, then re-run"
+      [ "$val" = "start" ] \
+        || die "unexpected ProgramArguments in $PLIST (second entry is '$val', not 'start'); re-create it with $INSTALL_DIR/scripts/install-login-item.sh"
+      i=2
+      while val="$(plutil -extract "ProgramArguments.$i" raw -o - "$PLIST" 2>/dev/null)"; do
+        baked+=("$val")
+        i=$((i + 1))
+      done
+    fi
     info "Setting up start-at-login LaunchAgent…"
-    "$INSTALL_DIR/scripts/install-login-item.sh"
+    "$INSTALL_DIR/scripts/install-login-item.sh" ${baked[@]+"${baked[@]}"}
   else
     info "Skipping start-at-login (enable later: $INSTALL_DIR/scripts/install-login-item.sh)"
+    # A registered login item keeps running the binary it started with; this run did not reload it.
+    if launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
+      warn "The running login item still uses the previous build. Restart it when convenient:"
+      # shellcheck disable=SC2016  # $(id -u) is intentionally literal — the user pastes this command
+      printf '    launchctl kickstart -k "gui/$(id -u)/%s"\n' "$LABEL"
+      warn "(a restart drops an indefinite or process-bound Keep Awake; re-arm it afterwards)"
+    fi
   fi
 
   # --- Done ------------------------------------------------------------------

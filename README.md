@@ -64,10 +64,15 @@ symlinks the launcher to `~/.local/bin/awake`. Run interactively, it also asks
 whether to enable start-at-login (pass `--login` to enable it without prompting; a piped
 `curl | bash` skips the prompt).
 
-- **Overrides:** `CO_AWAKE_HOME` (install dir), `BIN_DIR` (launcher symlink dir).
-- **Update:** run `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login` (pulls `origin/main`, rebuilds, and reloads the login item), or use the in-app updater ([below](#updates)).
+- **Overrides:** `CO_AWAKE_HOME` (install dir), `BIN_DIR` (launcher symlink dir). The default
+  `~/.local/bin` pairs with the `~/.local/share` install dir and never needs `sudo`; if your setup
+  keeps commands elsewhere (for example `~/bin`), pass the same value on **every** install, update
+  and uninstall, e.g. `curl -fsSL …/install.sh | BIN_DIR="$HOME/bin" bash`. Each run manages only
+  the link in its own `BIN_DIR`, so a run without it creates (or leaves behind) a second link in
+  `~/.local/bin`.
+- **Update:** run `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login` (pulls `origin/main`, rebuilds, and reloads the login item, keeping the arguments already baked into it), or use the in-app updater ([below](#updates)). Without `--login`, a running login item keeps the previous build; the installer prints the `launchctl kickstart -k` line to restart it. A build that fails stops the installer with a non-zero exit.
 - **Uninstall:** `~/.local/share/co-awake/uninstall.sh` — tears down start-at-login, stops any
-  running instance, removes the launcher symlink and the install dir (`--yes` skips the confirmation).
+  running instance, removes the launcher symlink in `$BIN_DIR` and the install dir (`--yes` skips the confirmation).
 
 Already have the repo checked out? `./awake` from the repo directory works the same; to put it on your
 `PATH`, `ln -s "$PWD/awake" ~/.local/bin/awake`.
