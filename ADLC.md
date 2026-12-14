@@ -1,6 +1,6 @@
 # ADLC — co-awake 开发生命周期
 
-本仓唯一生命周期入口：谁拍板、什么要审、跑哪档门禁、何时算交付。L0（`~/.agents/AGENTS.md`）已有的规则不在此重复；敲代码时的红线在 [`AGENTS.md`](AGENTS.md)；机制与原理在 `docs/ARCHITECTURE.md`。
+本仓唯一生命周期入口：谁拍板、什么要审、跑哪档门禁、何时算交付。全局规则（`~/.agents/AGENTS.md`）已有的规则不在此重复；敲代码时的红线在 [`AGENTS.md`](AGENTS.md)；机制与原理在 `docs/ARCHITECTURE.md`。
 
 ## 1. 触发与拍板权责
 
@@ -36,7 +36,7 @@
 **干净上下文审校启动模板**（子代理、新会话或外部 CLI，默认旗舰模型；只给这些，不给实现者说明、关注点或测试结果）：
 
 ```text
-你是 co-awake 的独立审校者，上下文干净。只读：全局 L0、本仓 AGENTS.md、git show <rules-rev>:ADLC.md，
+你是 co-awake 的独立审校者，上下文干净。只读：全局规则、本仓 AGENTS.md、git show <rules-rev>:ADLC.md，
 审校对象 git diff <base>..<tip>（已批 PLAN：git show <plan-sha>:docs/PLAN-<topic>.md | none）。
 按 ADLC.md §3 清单逐项查并按 §4 跑适用门禁（gui 档先确认无他人在跑）；不写 worktree 外任何文件。
 发现按危害排序：位置 · 反例 · 后果 · slug；结论只写 READY 或 BLOCKED。
