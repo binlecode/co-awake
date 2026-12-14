@@ -14,6 +14,8 @@ and git. Refer to code by **symbol, never by line number** — anchors rot every
 
 ## Open
 
+Active plan: [PLAN-simplify.md](PLAN-simplify.md), the approved v4.0.0 simplification (S0–S8), worked on branch `simplify`; this line goes when the plan is absorbed and deleted.
+
 Ordered by ROI, highest first — value against cost, not just the priority band. Each row is one line of
 tracking: what is wrong, and where the design lives. Mechanism, schema, parameters and verification live
 in the design the row points to — never restated here.
