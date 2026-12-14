@@ -9,9 +9,9 @@
 # symlinks the launcher onto your PATH at $BIN_DIR/awake (default ~/.local/bin/awake), then
 # optionally sets up start-at-login via the per-user LaunchAgent.
 #
-# Re-running it is the update path: it fast-forwards the checkout, rebuilds, keeps the arguments
-# already baked into an existing login item when --login reloads it, and tells you to restart a
-# login item it did not reload. Pass the same BIN_DIR on every install, update and uninstall:
+# Re-running it is the update path: it fast-forwards the checkout and rebuilds; a failed build stops it.
+# With --login it (re-)registers the login item with default args; without it, a registered login item
+# gets the restart command printed. Pass the same BIN_DIR on every install, update and uninstall:
 # each run only manages the link in its own BIN_DIR.
 #
 # Env overrides: CO_AWAKE_HOME (install dir), BIN_DIR (symlink dir),
@@ -32,7 +32,6 @@ INSTALL_DIR="${CO_AWAKE_HOME:-$HOME/.local/share/co-awake}"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 LAUNCHER_NAME="awake"
 LABEL="com.binle.coawake"
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 
 info() { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m ✓ \033[0m %s\n' "$*"; }
@@ -122,50 +121,24 @@ main() {
     case "$reply" in [Yy]*) DO_LOGIN="yes" ;; esac
   fi
   if [ "$DO_LOGIN" = "yes" ]; then
-    # Keep the arguments baked into an existing login item (--preset, --load-source, --keep-awake…):
-    # install-login-item.sh writes exactly the argv it is given, so calling it bare would silently
-    # reset them to defaults. ProgramArguments is "<binary> start <args…>" of strings only; a plist in
-    # any other shape stops the install instead of being guessed at. Every entry is type-checked first
-    # (`plutil -extract … raw` would flatten a non-string into a plausible-looking string), and the
-    # loop ends only on plutil's "no value at that key path"; any other read failure stops the install.
-    local baked=() i val kind
-    if [ -f "$PLIST" ]; then
-      local fix="re-create it with $INSTALL_DIR/scripts/install-login-item.sh, or remove it, then re-run"
-      [ "$(plutil -type ProgramArguments "$PLIST" 2>/dev/null)" = "array" ] \
-        || die "cannot read a ProgramArguments array from $PLIST; $fix"
-      i=0
-      while :; do
-        if ! kind="$(plutil -type "ProgramArguments.$i" "$PLIST" 2>&1)"; then
-          case "$kind" in *"No value at that key path"*) break ;; esac
-          die "cannot read ProgramArguments.$i from $PLIST ($kind); $fix"
-        fi
-        [ "$kind" = "string" ] || die "ProgramArguments.$i in $PLIST is a $kind, not a string; $fix"
-        val="$(plutil -extract "ProgramArguments.$i" raw -o - "$PLIST")" \
-          || die "cannot read ProgramArguments.$i from $PLIST; $fix"
-        case "$i" in
-          0) ;;
-          1) [ "$val" = "start" ] || die "ProgramArguments.1 in $PLIST is '$val', not 'start'; $fix" ;;
-          *) baked+=("$val") ;;
-        esac
-        i=$((i + 1))
-      done
-      [ "$i" -ge 2 ] || die "ProgramArguments in $PLIST has $i entries, not '<binary> start …'; $fix"
-    fi
+    # Registers (or re-registers) the login item with default arguments; args baked in earlier are
+    # not carried over. To keep custom args, run scripts/install-login-item.sh with them afterwards.
     info "Setting up start-at-login LaunchAgent…"
-    "$INSTALL_DIR/scripts/install-login-item.sh" ${baked[@]+"${baked[@]}"}
+    "$INSTALL_DIR/scripts/install-login-item.sh"
   else
     info "Skipping start-at-login (enable later: $INSTALL_DIR/scripts/install-login-item.sh)"
-    # A running login item keeps the binary it started with; this run did not reload it. Registered but
-    # not running (Exit from the menu) needs nothing: its next start picks up the new build.
-    local job
-    job="$(launchctl print "gui/$(id -u)/$LABEL" 2>/dev/null || true)"
-    case "$job" in
-      *"state = running"*)
-        warn "The running login item still uses the previous build. Restart it when convenient:"
+    # `launchctl print` exits 0 for a registered job and 113 for none; anything else is launchctl
+    # itself failing, which is said rather than read as "no login item".
+    local rc=0
+    launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1 || rc=$?
+    case "$rc" in
+      0)
+        info "A registered login item picks up the new build at its next start. To restart it now:"
         # shellcheck disable=SC2016  # $(id -u) is intentionally literal — the user pastes this command
         printf '    launchctl kickstart -k "gui/$(id -u)/%s"\n' "$LABEL"
-        warn "(a restart re-applies the args baked into the login item, including --keep-awake; a Keep Awake armed from the menu or bound to a process is dropped — re-arm it afterwards)"
         ;;
+      113) ;;
+      *) warn "could not check for a login item (launchctl print exit $rc); if one is registered, restart it to pick up the new build" ;;
     esac
   fi
 

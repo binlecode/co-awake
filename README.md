@@ -70,7 +70,7 @@ whether to enable start-at-login (pass `--login` to enable it without prompting;
   and uninstall, e.g. `curl -fsSL …/install.sh | BIN_DIR="$HOME/bin" bash`. Each run manages only
   the link in its own `BIN_DIR`, so a run without it creates (or leaves behind) a second link in
   `~/.local/bin`.
-- **Update:** run `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login` (pulls `origin/main`, rebuilds, and reloads the login item, keeping the arguments already baked into it), or use the in-app updater ([below](#updates)). Without `--login`, a running login item keeps the previous build; the installer prints the `launchctl kickstart -k` line to restart it. A build that fails stops the installer with a non-zero exit.
+- **Update:** run `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login` (pulls `origin/main`, rebuilds, and re-registers the login item with default arguments; args you baked in with `scripts/install-login-item.sh` are not carried over, so re-run that script with them afterwards), or use the in-app updater ([below](#updates)), which keeps them. Without `--login`, a registered login item picks up the new build at its next start, and the installer prints the `launchctl kickstart -k` line to restart it now. A build that fails stops the installer with a non-zero exit.
 - **Uninstall:** `~/.local/share/co-awake/uninstall.sh` — tears down start-at-login, stops any
   running instance, removes the launcher symlink in `$BIN_DIR` and the install dir (`--yes` skips the confirmation).
 
@@ -212,8 +212,8 @@ A per-user LaunchAgent supervising the compiled `CoAwake` Mach-O binary directly
 
 It appears under **System Settings → General → Login Items → "Allow in the Background"**. `Exit` from
 the menu quits it until the next login (no `KeepAlive`). A new release is picked up on the next start
-(`launchctl kickstart -k "gui/$(id -u)/com.binle.coawake"`). `install.sh --login` keeps the baked-in
-args; to change them, run `scripts/install-login-item.sh` with the new args.
+(`launchctl kickstart -k "gui/$(id -u)/com.binle.coawake"`). `install.sh --login` re-registers it with
+default args; to keep or change baked-in args, run `scripts/install-login-item.sh` with them.
 
 ## Updates
 
@@ -228,7 +228,8 @@ args; to change them, run `scripts/install-login-item.sh` with the new args.
   curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login
   ```
   This fast-forwards `~/.local/share/co-awake` from `origin/main`, atomically compiles and signs the new
-  `CoAwake` binary, and reloads the `com.binle.coawake` LaunchAgent cleanly.
+  `CoAwake` binary, and reloads the `com.binle.coawake` LaunchAgent cleanly, with default args (re-run
+  `scripts/install-login-item.sh <args>` afterwards if you had baked any in).
 - **Release-first discipline (maintainers & agents):** Never copy files from a working checkout into
   `~/.local/share/co-awake` or compile out-of-tree into the install directory. Always cut and push the
   release to GitHub first (`main` + its `vX.Y.Z` tag, per [`ADLC.md` § 5](ADLC.md#5-发布交付终态与失败恢复)),
