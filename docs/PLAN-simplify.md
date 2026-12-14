@@ -58,9 +58,14 @@ or rewritten; timing asserts report NOTE). `git merge --ff-only` to `main` only 
    flags removed in D2/D5 or a retired spelling (`ARCHITECTURE.md` §11.2 "Retiring a spelling").
    `scripts/install-login-item.sh` bakes every argument it is given after `start` into
    `ProgramArguments`, so the loaded argv is the only proof. If any install carries a removed flag,
-   re-run `install-login-item.sh` without it **before** S8 ships.
+   re-run `install-login-item.sh` without it **before** S8 ships. Since `main` `f17cce6`,
+   `install.sh --login` re-registers with default args, so it cannot re-bake a removed flag; but the
+   in-app updater relaunches with `launchctl kickstart`, which replays the argv launchd already
+   holds, so this check is the only guard against a login item failing at start on a removed flag.
    Checked 2026-12-12 on the Master's Mac: loaded argv is `…/co-awake/CoAwake start`, no flags.
-   Other installs, if any, are unchecked.
+   Drift: on 2026-12-13 ~21:55 ET and 2026-12-14 17:39 ET no `com.binle.coawake` job was
+   registered and no plist was on disk (cause not established). **Recheck before S8.** Other
+   installs, if any, are unchecked.
 2. Baseline gate logs at `<base>`: `tests/qa.sh` full run → `tmp/qa-7ff68b1.log`.
 
 ### S1 — Process (first, so later test edits are ordinary review)

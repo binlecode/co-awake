@@ -295,8 +295,9 @@ private enum Restarter {
     }
 
     // The argv to run *after* this process exits. For the agent, `kickstart` on a job that is no
-    // longer running starts it fresh (no `-k`, which would SIGKILL us mid-quit and skip the clean
-    // shutdown that kills the caffeinate child). For a launcher run, the launcher itself — with
+    // longer running starts it fresh. No `-k`: it would SIGTERM a still-running process (the same
+    // signal as `bootout`, probed 2026-12-14) rather than wait for this clean shutdown, which kills
+    // the caffeinate child. For a launcher run, the launcher itself — with
     // arguments, which is why `.launchAgent` loses menu-chosen state a launcher run keeps: the plist's
     // baked ProgramArguments are fixed and nothing here can inject into them.
     static func restartCommand(mode: Mode, appArguments: [String], uid: uid_t) -> [String]? {
