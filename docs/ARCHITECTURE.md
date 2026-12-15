@@ -21,49 +21,7 @@ co-awake is a single-file, unbundled native macOS menu bar application written i
 
 There is **one CLI grammar for two kinds of caller, three entry paths, and one shared telemetry engine**. The first argument is always a verb, every setting is a named flag, and every command answers with one JSON line — so an agent drives the app over argv while a person uses the menu. `start` (the default verb) is the GUI: it launches the status bar visualizer, or forwards its settings to the instance already running (§ 8.4). `snapshot` is a single-shot JSON reading of the physical hardware for non-visual consumers (§ 4.7); `status` reports whether an instance is resident and its sleep hold (§ 8.3); `presets` lists `gifs/presets.json` (§ 9.1). The paths are strictly partitioned: `status` inspects process and state files without initializing telemetry readers; `snapshot` and the GUI share `TelemetryCore` and nothing else.
 
-```
-                      +---------------------------------+
-                      |          co-awake           |
-                      |         (Zsh launcher)          |
-                      +---------------------------------+
-                                       |
-        +------------------------------+------------------------------+
-        | status                       | snapshot                     | start (default verb)
-        | (pre-guard, pre-compile)     | (pre-guard, pre-compile)     | guard -> forward, or compile -> detach
-        v                              v                              v
-+-------------------------------+ +-------------------------------+ +-------------------------------+
-| Status Query Path             | | Snapshot Path                 | | CoAwakeApp (GUI)          |
-|                               | |                               | |                               |
-| ProcessProbe.newestMatch      | | sample, wait, sample again    | | status items, menu, labels    |
-| StateStore.load() (read-only) | | one JSON line, exit 0         | | Keep Awake, state.json        |
-| one JSON line, exit 0         | |                               | | CADisplayLink game loop       |
-|                               | | no NSApplication              | | speed mapping 0..1            |
-| no NSApplication              | | no state.json                 | |                               |
-| no TelemetryCore / readers    | | no ProcessProbe               | |                               |
-+-------------------------------+ +-------------------------------+ +-------------------------------+
-                                                   |                                 |
-                                                   +----------------+----------------+
-                                                                    v
-                                                  +------------------------------------+
-                                                  | TelemetryCore                      |
-                                                  |                                    |
-                                                  | ten unprivileged hardware readers  |
-                                                  | probes, log scale, physical units  |
-                                                  |                                    |
-                                                  | not its business: AppKit, speed    |
-                                                  | mapping, Keep Awake, state.json    |
-                                                  +------------------------------------+
-                                                                    |
-                         +-----------------+------------------------+----+-------------------+
-                         v                 v                             v                   v
-                  +---------------+ +---------------+             +---------------+ +-----------------+
-                  | Mach          | | IOKit         |             | SMCClient     | | IOReportClient  |
-                  | CPU (total,   | | GPU (device,  |             | Fan RPM,      | | GPUPH residency,|
-                  |  P/E cluster),| |  utilization),|             | Max die temp  | | DRAM bus BW     |
-                  | Memory & swap | | Network, Disk,|             | (binary search| | (AMCC histogram |
-                  |               | | Battery mA/diag             |  key table)   |  midpoint GB/s)   |
-                  +---------------+ +---------------+             +---------------+ +-----------------+
-```
+The launcher dispatches `status` and `snapshot` straight to the binary and runs the singleton guard, then the compile, only for `start` (§ 2). `status` reads the process table and the state file; `snapshot` and the GUI share `TelemetryCore`, nine unprivileged readers over Mach, IOKit, SMC and IOReport (§ 4).
 
 ### Core Design Tenets & System Boundaries
 
@@ -80,49 +38,7 @@ There is **one CLI grammar for two kinds of caller, three entry paths, and one s
 
 Execution is governed by the `co-awake` zsh script: verb dispatch, the singleton guard, compilation, and detached execution. It parses no setting and keeps no help text — both belong to the binary, so neither can drift.
 
-```
-                            +--------------------------------+
-                            |   co-awake <verb> [flags]  |
-                            +---------------+----------------+
-                                            |
-        +-----------------------------------+-----------------------------+
-        | --help, status, snapshot,         | build                       | start (default)
-        | presets, any refused word         |                             |
-        v                                   v                             v
- +------------------------+     +------------------------+   +------------------------+
- | binary built?          |     | compile_if_stale       |   | singleton guard:       |
- | yes: exec it, argv     |     | exit 0, or 1 if swiftc |   | pgrep -U <uid>         |
- |      unchanged         |     | failed; starts nothing |   |                        |
- | no:  exit 2, name      |     +------------------------+   +-----------+------------+
- |      `build`           |                                              |
- +------------------------+                               +--------------+--------------+
-                                                          |                             |
-                                                     match found                     no match
-                                                          |                             |
-                                                          v                             |
-                                          +-------------------------------+             |
-                                          | --foreground given? exit 1    |             |
-                                          | else run binary as a child,   |             |
-                                          | CO_AWAKE_FORWARD_ONLY=1:  |             |
-                                          |  validate, spool, SIGUSR1,    |             |
-                                          |  reply, exit 0 / 1 / 2        |             |
-                                          | exit 3 (instance gone):       |             |
-                                          |  fall through to the launch   +------------>|
-                                          +-------------------------------+             |
-                                                                                        v
-                                                                        +-------------------------------+
-                                                                        | compile_if_stale              |
-                                                                        | swiftc -> .new -> mv; failure |
-                                                                        | exits 1, launches nothing     |
-                                                                        +---------------+---------------+
-                                                                                        |
-                                                                                        v
-                                                                        +-------------------------------+
-                                                                        | detached: nohup, reply        |
-                                                                        |  {"action":"started",...}     |
-                                                                        | --foreground: exec            |
-                                                                        +-------------------------------+
-```
+Read-only verbs go to the binary first; `build` compiles and stops; `start` runs the guard, forwards to a resident instance or compiles and launches (detached by default).
 
 ### Compilation Mechanics
 
