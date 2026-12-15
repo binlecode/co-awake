@@ -103,7 +103,7 @@ The first argument is a command; leave it out and it means `start`:
   are refused while it runs.
 - **Logs.** A detached or login-item launch writes to `~/Library/Logs/co-awake.log` (override with `CO_AWAKE_LOG_FILE`);
   `--foreground` keeps output in your terminal.
-- **Stop.** Menu → `Exit`, or `pkill -f CoAwake`.
+- **Stop.** Menu → `Exit`, or `kill "$(awake status | jq -r .pid)"`.
 
 ## What it shows
 
@@ -181,6 +181,7 @@ command line:
 ```bash
 awake --keep-awake 4h                  # a window (a unit is required: 30m, 2h, 1h30m; max 24h)
 awake --keep-awake on                  # until turned off
+awake --keep-awake off                 # release now; the app keeps running
 long-job.sh & awake --keep-awake-pid $!   # until that job exits, visible in the menu bar
 awake --battery-threshold 10           # release at 10% on battery instead of 20% (6–100, or off)
 ```
