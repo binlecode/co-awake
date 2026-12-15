@@ -1076,37 +1076,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
 
 ## 11. Tuning & Parameter Reference
 
-Comprehensive reference of values defined in `Tuning`:
-
-| Constant Name | Value | Unit | Functional Role |
-|---|---|---|---|
-| `loadSampleInterval` | `2.0` | Seconds | Telemetry sampling and dashboard refresh period (not configurable; keeps 2s tempo agility, ~0.015% CPU duty cycle — § 6.4) |
-| `snapshotWindow` | `0.2` | Seconds | Delta window between the two samples `snapshot` takes; the snapshot's whole latency budget (§ 4.7) |
-| `constrainedSpeedCeilingFraction` | `0.5` | Fraction | Animation speed cap under thermal/Low Power Mode pressure |
-| `maxFrameAdvanceDelta` | `1.0` | Seconds | Threshold to trigger game loop clock resync after sleep/pause |
-| `temperatureCeilingCelsius` | `100.0` | °C | Upper anchor for die temperature speed mapping (0…100 °C) |
-| `networkScaleUnitBytesPerSec` | `0.1` | MiB/s | Log-scale unit anchor for network throughput |
-| `diskScaleUnitBytesPerSec` | `1.0` | MiB/s | Log-scale unit anchor for disk throughput |
-| `bandwidthScaleUnitGBps` | `10.0` | GB/s | Log-scale unit anchor for DRAM bus bandwidth |
-| `labelRateCeiling` | `999.9` | MiB/s | Log-scale ceiling and reserved label width for network throughput |
-| `labelDiskCeiling` | `9999.0` | MiB/s | Log-scale ceiling and reserved label width for disk throughput |
-| `labelBandwidthCeiling` | `999.9` | GB/s | Log-scale ceiling and reserved label width for the `BW` readout |
-| `batteryLowThresholdDefault` | `0.20` | Fraction | Default battery release point for Keep Awake (20%) |
-| `batteryCriticalThreshold` | `0.05` | Fraction | Hard safety release floor for Keep Awake (5%) |
-| `keepAwakeBarForeignAlpha` | `0.45` | Alpha | Opacity of track line when machine is held awake externally |
-| `keepAwakeBarPausedAlpha` | `0.22` | Alpha | Opacity of track line when Keep Awake is armed but suspended |
-| `keepAwakeBarSplitGap` | `3.0` | pt | Middle break of the split (foreign/paused) track line; capped at a third of the line width |
-| `labelSlotPadding` | `4.0` | Points | Slack padding added to reserved status item label widths |
-| `labelChartWidth` | `45.0` | Points | Fixed plot width for the menu bar trace chart (sparkline) |
-| `labelChartHeight` | `14.0` | Points | Plot height for the menu bar trace chart |
-| `labelChartBarCount` | `12` | Count | Number of visible bar slots (and sample history capacity) in status bar trace chart |
-| `labelChartBarWidth` | `2.6` | Points | Width of individual rounded pill bars in status bar trace chart |
-| `keepAwakeDurations` | `1800 / 3600 / 7200 / 14400 / 28800` | Seconds | Timed rows in `Keep Awake For ▸`, listed before `Until turned off` (§ 7.6) |
-| `keepAwakeMaxHours` | `24` | h | Upper bound of `--keep-awake` |
-| `batteryThresholdRows` | `0.10 / 0.15 / 0.20 / 0.30` | Fraction | Rows of `Battery Release Threshold ▸` (§ 7.2) |
-| `batteryThresholdOff` | `0.0` | Fraction | `Never`: no threshold release; the 5% floor still applies. CLI accepts `off` / `never` / `none` / `no` / `0` |
-| `batteryThresholdMin` · `batteryThresholdMax` | `0.06` · `1.0` | Fraction | Accepted threshold range; the minimum sits above the 5% floor |
-| `menuSelectionMarkCapHeightFraction` | `0.6` | Cap-height fraction | Size of the selection dot used by every radio group, including the readout rows (§ 6.5) |
+Every tunable lives in the `Tuning` enum in `CoAwake.swift`, each with its reason beside it; this file names a constant only where a section depends on it.
 
 `AppInfo.version` (read from root `VERSION` at startup) is the version baseline the update probe compares
 against (§ 13). `gifs/presets.json` `defaultPreset` (`horse-white`) is
@@ -1114,24 +1084,7 @@ the cold-start fallback for an unknown preset keyword (§ 9.1).
 
 ### 11.2 Command-Line Interface (CLI) Parameters
 
-The first argument is a verb; omitted, or a flag, means `start`. Settings apply at launch or live (§ 8.4); launch-only flags are refused while an instance is resident.
-
-| Parameter | Default | Domain / Format | Functional Role | Location |
-|---|---|---|---|---|
-| `start` | default verb | Verb + settings + launch-only flags | Launches, or forwards the settings to the resident instance; one JSON reply (§ 8.4) | launcher & binary |
-| `status` | — | Verb, no arguments | One JSON line: is an instance resident, and its Keep Awake hold (§ 8.3) | launcher & binary |
-| `snapshot` | — | Verb, no arguments | One JSON line of every hardware reading in physical units (§ 4.7) | launcher & binary |
-| `presets` | — | Verb, no arguments | One JSON line: `default` and each built-in preset's `key` and `title`, in manifest order (§ 9.1) | launcher & binary |
-| `build` | — | Verb, no arguments | Compiles if the source is newer, atomic rename, launches nothing; exit 0/1 (§ 2) | launcher only |
-| `--preset <key\|path>` | saved, else `defaultPreset` | Built-in key (see `presets`) or `.gif` path | Setting: the runner animation. Unknown key: cold start falls back to `defaultPreset` with a warning; forward exits 1 (§ 9.1) | binary |
-| `--display <mode>` | `gif` (or saved) | `gif` · `trace` · `value` | Setting: status-bar representation (§ 6) | binary |
-| `--load-source <src>` | `cpu` (or saved) | `cpu` · `memory` · `gpu` · `network` · `disk` · `fan` · `battery` · `temperature` · `bandwidth` | Setting: the reader driving the animation (§ 4) | binary |
-| `--keep-awake <dur>` | `off` (or saved window) | `off` · `on` · `<dur>` (`30m`, `2h`, `1h30m`; ≤ 24h) | Setting: sleep prevention until off or until the window expires (§ 7.1) | binary |
-| `--keep-awake-pid <pid>`| off | Running process pid; wins over `--keep-awake` | Setting: sleep prevention bound to that process's lifetime (§ 7.4) | binary |
-| `--battery-threshold <x>`| `20` (or saved) | Whole % (`6`–`100`) or `off`/`0` | Setting: charge where Keep Awake releases on battery; the 5% floor is fixed (§ 7.2) | binary |
-| `--no-update-check` | off | Flag | Launch-only: no release-tag probe at launch (§ 9.2) | binary |
-| `--foreground` | detached | Flag | Launch-only: stays attached to the shell instead of nohup detach | launcher |
-| `-h` / `--help` | — | Flag, any position | The one help text, generated by the binary; lists no preset | binary (launcher execs it) |
+The first argument is a verb; omitted, or a flag, means `start`. The flag reference is `awake --help`, generated by the binary; the semver surface is the Public API list at the top of `CHANGELOG.md`. Settings apply at launch or live (§ 8.4); launch-only flags (`--no-update-check`, `--foreground`) are refused while an instance is resident.
 
 *No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
 
