@@ -50,7 +50,7 @@ exec_binary() {
 
 # Compiles CoAwake.swift to the sibling binary when the source is newer (or the binary is
 # missing). Returns 0 when the binary is current — already, or after a successful build — and 1 when
-# swiftc failed, which is the caller's cue to fall back to the interpreted `swift`.
+# swiftc or codesign failed; every caller then stops with exit 1.
 #
 # -strict-concurrency=complete opts into full data-race checking (Swift 5 mode, so violations
 # surface as warnings rather than breaking the build). The source is annotated @MainActor to satisfy
@@ -86,10 +86,10 @@ compile_if_stale() {
 }
 
 main() {
-  local script_dir launcher_path swift_module_cache
+  local script_dir launcher_path
   local launch_detached=1
   local log_file pid arg rc log_json
-  local -a passthrough_args swift_cmd existing_pids
+  local -a passthrough_args existing_pids
 
   launcher_path="$(resolve_script_path)"
   script_dir="${launcher_path:h}"
@@ -117,7 +117,7 @@ main() {
       if compile_if_stale "$swift_src" "$swift_bin"; then
         exit 0
       fi
-      print -u2 "$APP_CMD_NAME: build failed (swiftc or codesign); the next launch compiles on demand or falls back to interpreted swift."
+      print -u2 "$APP_CMD_NAME: build failed (swiftc or codesign)."
       exit 1
       ;;
     start)
@@ -129,13 +129,6 @@ main() {
       exec_binary "$@"
       ;;
   esac
-
-  if ! command -v swift >/dev/null 2>&1; then
-    print -u2 "$APP_CMD_NAME: swift command not found"
-    exit 127
-  fi
-
-  swift_module_cache="${SWIFT_MODULE_CACHE:-/tmp/swift-module-cache}"
 
   passthrough_args=()
   for arg in "$@"; do
@@ -155,9 +148,8 @@ main() {
   #
   # Match the compiled binary by its path — `/CoAwake` followed by a space (it has args) or
   # end-of-line (no args). The trailing `( |$)` keeps this from matching an editor holding
-  # `CoAwake.swift` open, or a `swiftc`/`swift` build of the source. (The interpreted
-  # `swift …/CoAwake.swift` fallback, used only when swiftc fails, is intentionally not
-  # singleton-guarded.) pgrep -f excludes its own process; the lowercase launcher path
+  # `CoAwake.swift` open, or a `swiftc` build of the source. pgrep -f excludes its own process; the
+  # lowercase launcher path
   # `awake` never matches this pattern.
   #
   # `-U "$(id -u)"` scopes the search to the calling user: plain `pgrep -f` sees every user's
@@ -187,11 +179,10 @@ main() {
     fi
   fi
 
-  if compile_if_stale "$swift_src" "$swift_bin"; then
-    swift_cmd=("$swift_bin" "${passthrough_args[@]}")
-  else
-    mkdir -p -- "$swift_module_cache"
-    swift_cmd=(swift -strict-concurrency=complete -module-cache-path "$swift_module_cache" "$swift_src" "${passthrough_args[@]}")
+  # A failed build launches nothing: a fallback would run an unsigned, unguarded process.
+  if ! compile_if_stale "$swift_src" "$swift_bin"; then
+    print -u2 "$APP_CMD_NAME: build failed (swiftc or codesign); nothing was started."
+    exit 1
   fi
 
   # CO_AWAKE_LAUNCHER / _LAUNCH_MODE are how the app answers "can I restart myself, and
@@ -208,7 +199,7 @@ main() {
     CO_AWAKE_BIN_NAME="$APP_CMD_NAME" \
     CO_AWAKE_LAUNCHER="$launcher_path" \
     CO_AWAKE_LAUNCH_MODE="detached" \
-      nohup "${swift_cmd[@]}" >>"$log_file" 2>&1 < /dev/null &
+      nohup "$swift_bin" "${passthrough_args[@]}" >>"$log_file" 2>&1 < /dev/null &
     pid=$!
     disown "$pid" 2>/dev/null || true
     log_json="${log_file//\\/\\\\}"
@@ -220,7 +211,7 @@ main() {
   CO_AWAKE_BIN_NAME="$APP_CMD_NAME" \
   CO_AWAKE_LAUNCHER="$launcher_path" \
   CO_AWAKE_LAUNCH_MODE="attached" \
-    exec "${swift_cmd[@]}"
+    exec "$swift_bin" "${passthrough_args[@]}"
 }
 
 main "$@"

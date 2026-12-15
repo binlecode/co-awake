@@ -323,8 +323,6 @@ private enum Restarter {
         loadSourceKey: String,
         displayArgument: String,
         batteryThresholdPercent: Int,
-        speedMultiplierOverride: Double?,
-        showAllSources: Bool,
         keepAwakeIndefinite: Bool,
         keepAwakeBoundPID: pid_t?
     ) -> [String] {
@@ -333,10 +331,6 @@ private enum Restarter {
         args += ["--load-source", loadSourceKey]
         args += ["--display", displayArgument]
         args += ["--battery-threshold", batteryThresholdPercent <= 0 ? "off" : String(batteryThresholdPercent)]
-        if let speedMultiplierOverride {
-            args += ["--speed-multiplier", String(speedMultiplierOverride)]
-        }
-        if showAllSources { args.append("--show-all-sources") }
         if keepAwakeIndefinite { args += ["--keep-awake", "on"] }
         // A pid binding is forwarded for the mirror-image reason the persisted one is dropped: an
         // in-app restart does not reboot the Mac, so the monitored job is still running and its pid
@@ -426,8 +420,6 @@ private enum Tuning {
     // Per-preset speed ranges now live in gifs/presets.json (see PresetManifest), not here — the
     // manifest is the single source of truth for preset profiles. Width is not a preset constant;
     // it's derived at runtime from each GIF's real aspect ratio (see currentGifAspect/slotLength).
-    static let speedOverrideMin: Double = 0.1
-    static let speedOverrideMax: Double = 5.0
     static let initialSpeedMultiplier: Double = 1.0
     static let percentScale: Double = 100.0
 
@@ -754,9 +746,6 @@ private enum MenuTitle {
     // Speed multiplier. Bare prefix stored once; the qualified forms (auto/fixed) derive from it so
     // the placeholder ("Speed Multiplier: --") and the refresh ("Speed Multiplier (auto: …)") share
     // a base and can't drift.
-    static let speedMultiplierPrefix = "Speed Multiplier"
-    static func speedAuto(_ source: String) -> String { "\(speedMultiplierPrefix) (auto: \(source))" }
-    static let speedFixed = "\(speedMultiplierPrefix) (fixed)"
 
     // Self-throttle line.
     static let slowingAnimation = "Slowing animation"
@@ -1257,7 +1246,6 @@ private struct Config {
     // means "not given" → the saved preset, else the manifest's defaultPreset.
     // Keyword→path resolution happens in CoAwakeApp.init against `allPresets`.
     let presetOrPath: String
-    let speedMultiplierOverride: Double?
     // Which representation appears in the menu bar: .gif (default), .trace (chart), or .value (reading).
     let displayMode: DisplayMode?
     // Which reader drives the animation. Resolved from --load-source / env here (unknown →
@@ -1269,12 +1257,8 @@ private struct Config {
     // an external kill/timeout against the blocking AppKit run loop. nil = run until quit.
     let exitAfterSeconds: TimeInterval?
     // Whether to probe origin's release tags on launch (and enable the manual "Check for Updates…").
-    // Default true; disabled by --no-update-check or CO_AWAKE_UPDATE_CHECK ∈ {0,false,no}.
+    // Default true; disabled by --no-update-check.
     let updateCheckEnabled: Bool
-    // Launch default for the multi-source dashboard mode. Default false (active-only sampling);
-    // enabled by --show-all-sources or CO_AWAKE_SHOW_ALL ∈ {1,true,yes}. Still runtime-
-    // toggleable from the menu regardless.
-    let showAllSources: Bool
     // Keep Awake at launch, from --keep-awake / CO_AWAKE_KEEP_AWAKE. nil = not requested
     // (the persisted window, if any, is restored instead). Launch-time arming only; arming an
     // instance that is already running goes through IntentForwarder instead.
@@ -1359,14 +1343,12 @@ private struct Config {
 
     private static func parseStart(_ args: [String], environment env: [String: String]) -> ParseResult? {
         var presetArg: String?
-        var speedMultiplierOverride: Double?
         var displayArg: String?
         var loadSourceArg: String?
         var keepAwakeArg: String?
         var keepAwakePIDArg: String?
         var batteryThresholdArg: String?
         var updateCheckEnabled = true
-        var showAllSources = false
         // Flags that configure a process as it starts and have no live counterpart. Given while an
         // instance is resident they are refused, not dropped: dropping one would report "forwarded"
         // for a request that was only half carried out.
@@ -1385,14 +1367,6 @@ private struct Config {
             case "--preset":
                 guard let raw = value(for: arg, expected: "a preset key (see `presets`) or a GIF path") else { return nil }
                 presetArg = raw
-            case "--speed-multiplier":
-                guard let raw = value(for: arg, expected: "a positive number") else { return nil }
-                guard let parsed = Double(raw), parsed > 0 else {
-                    fputs("Invalid value for --speed-multiplier \"\(raw)\". Expected a positive number.\n", stderr)
-                    return nil
-                }
-                speedMultiplierOverride = parsed
-                launchOnlyGiven.append(arg)
             case "--display":
                 guard let raw = value(for: arg, expected: "gif, trace, or value") else { return nil }
                 guard DisplayMode.parse(raw) != nil else {
@@ -1414,9 +1388,6 @@ private struct Config {
                 batteryThresholdArg = raw
             case "--no-update-check":
                 updateCheckEnabled = false
-                launchOnlyGiven.append(arg)
-            case "--show-all-sources":
-                showAllSources = true
                 launchOnlyGiven.append(arg)
             case "--foreground":
                 fputs("--foreground is a launcher flag: the binary always runs attached. Launch through awake to use it.\n", stderr)
@@ -1486,14 +1457,6 @@ private struct Config {
             exitAfterSeconds = parsed
         }
 
-        // Env can only disable (the --no-update-check flag already covers the CLI side). If the flag
-        // disabled it, the env check is moot.
-        if updateCheckEnabled,
-           let raw = ProcessInfo.processInfo.environment["CO_AWAKE_UPDATE_CHECK"]?.lowercased(),
-           ["0", "false", "no"].contains(raw) {
-            updateCheckEnabled = false
-        }
-
         // An unparseable value degrades to an explicit off with a warning, the way --load-source
         // degrades to cpu: this can be baked into a LaunchAgent, and a bad value must never cost the
         // user their menu-bar app. It still counts as "the flag was given", so it also suppresses the
@@ -1549,23 +1512,14 @@ private struct Config {
             }
         }
 
-        // Env can only enable the launch default (the menu toggle covers turning it off at runtime).
-        if !showAllSources,
-           let raw = ProcessInfo.processInfo.environment["CO_AWAKE_SHOW_ALL"]?.lowercased(),
-           ["1", "true", "yes"].contains(raw) {
-            showAllSources = true
-        }
-
         return .config(
             Config(
                 presetOrPath: NSString(string: presetArg ?? "").expandingTildeInPath,
-                speedMultiplierOverride: speedMultiplierOverride,
                 displayMode: displayMode,
                 loadSource: loadSource,
                 loadSourceExplicit: loadSourceArg != nil && !loadSourceArg!.isEmpty,
                 exitAfterSeconds: exitAfterSeconds,
                 updateCheckEnabled: updateCheckEnabled,
-                showAllSources: showAllSources,
                 keepAwake: keepAwake,
                 batteryThreshold: batteryThreshold
             )
@@ -1607,8 +1561,6 @@ private struct Config {
           Env: CO_AWAKE_<FLAG> for each (CO_AWAKE_PRESET, CO_AWAKE_DISPLAY, …); a flag wins.
 
         Launch-only (refused while an instance is running):
-          --speed-multiplier <x>       Fixed animation speed instead of load-driven
-          --show-all-sources           Sample every reader, not only the active one
           --no-update-check            Skip the release check at launch
           --foreground                 Stay attached to this shell (default: detached)
 
@@ -3672,7 +3624,7 @@ private final class TelemetryCore {
     let bandwidthMonitor = BandwidthLoadMonitor()
 
     // Sample one specific reader, returning its 0…1 driving fraction. Used by the active-source read,
-    // by the show-all-sources fan-out, by the baseline-priming pass, and by `snapshot()` — which
+    // by the open-menu fan-out, by the baseline-priming pass, and by `snapshot()` — which
     // calls it for its side effect (every reader parks its physical reading on itself) rather than
     // for the fraction, so a menu row and a snapshot field can never disagree.
     func sampleSource(_ source: LoadSource, elapsed: Double?) -> Double? {
@@ -4296,8 +4248,8 @@ private enum PresetRegistry {
     // compiler. `#filePath` (the source path baked in at compile time) is only correct when the binary
     // is run from the right CWD *and* was compiled with an absolute path, which is exactly how a
     // relative-path build broke the launchd login item (CWD=`/` → `/gifs/presets.json`). It is kept as
-    // a fallback for the interpreted `swift <file>` dev path, where there is no standalone executable
-    // beside `gifs/`. The first candidate that actually contains the manifest wins.
+    // a fallback for builds whose executable has no `gifs/` beside it, such as the `tmp/awake-check`
+    // that tests/qa.sh compiles. The first candidate that actually contains the manifest wins.
     static func load() -> Loaded {
         let fileDirURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         let candidateBases = [Bundle.main.executableURL?.deletingLastPathComponent(), fileDirURL]
@@ -4473,8 +4425,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var activeLoadSource: LoadSource
     // Polling mode: when true, every available reader is sampled each tick even when the menu is closed;
     // when false, inactive readers are only sampled while the menu is open (preserving the self-throttle ethos).
-    // Configured via --show-all-sources / CO_AWAKE_SHOW_ALL.
-    private var showAllSources: Bool
     // Last memory-pressure level seen from the dispatch source. Cached because there is no
     // synchronous getter for memory pressure; it is event-only, read by memoryPressureText().
     private var memoryPressureLevel: DispatchSource.MemoryPressureEvent = .normal
@@ -4637,7 +4587,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // applyLaunchDisplayState(), which runs before the first updateDisplaySlot().
         self.displayMode = config.displayMode ?? .gif
         self.activeLoadSource = config.loadSource
-        self.showAllSources = config.showAllSources
 
         // Load the externalized preset profiles. On any failure the registry is empty and the error is
         // recorded — the app can't offer built-in presets without it (a user-supplied GIF path still
@@ -4852,9 +4801,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         applySizing()
         renderCurrentFrame()
-        if let override = config.speedMultiplierOverride {
-            speedMultiplier = min(max(override, Tuning.speedOverrideMin), Tuning.speedOverrideMax)
-        }
         startLoadMonitoring()
         // Prime the other-holders list: the load timer doesn't fire for 2s, and unlike a load reader —
         // which honestly reads "warming up..." until it has two samples — an unsampled assertion list
@@ -5119,9 +5065,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let speedSuffix = (displayMode == .gif)
             ? (animationFreeze == .reduceMotion
                 ? " · paused (Reduce Motion, showing Live Value)"
-                : (isAutoSpeed
-                    ? String(format: " · %.2f× auto", speedMultiplier)
-                    : String(format: " · %.2f× fixed", speedMultiplier)))
+                : String(format: " · %.2f× auto", speedMultiplier))
             : ""
         let modeSummary = "Display: \(displayMode.menuTitle) · \(sourceLine)\(speedSuffix)\n\(awakeHold.rowText)"
         alert.informativeText = [
@@ -5354,8 +5298,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             loadSourceKey: activeLoadSource.key,
             displayArgument: displayMode.rawValue,
             batteryThresholdPercent: Int((keepAwakeBatteryThreshold * Tuning.percentScale).rounded()),
-            speedMultiplierOverride: config.speedMultiplierOverride,
-            showAllSources: showAllSources,
             // Bound and indefinite are exclusive: without the pid check a binding would restart as a
             // plain `--keep-awake on`, i.e. a hold with no stopping condition at all.
             keepAwakeIndefinite: sleepPreventer.isEnabled && keepAwakeDeadline == nil && keepAwakeBoundPID == nil,
@@ -5561,12 +5503,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // first 2s timer tick already has a valid `elapsed` window rather than waiting until 4s.
         if let seed = sampleActiveSource(elapsed: nil) {
             recordLoadSample(seed)
-            if isAutoSpeed {
-                speedMultiplier = speedMultiplier(forUsage: seed)
-            }
-        }
-        if showAllSources {
-            primeInactiveSources()
+            speedMultiplier = speedMultiplier(forUsage: seed)
         }
         lastSampleUptime = ProcessInfo.processInfo.systemUptime
         let timer = Timer(
@@ -5593,16 +5530,14 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // monitors aren't polled, so their menu lines aren't shown while another source drives.
         if let usage = sampleActiveSource(elapsed: elapsed) {
             recordLoadSample(usage)
-            if isAutoSpeed {
-                speedMultiplier = speedMultiplier(forUsage: usage)
-            }
+            speedMultiplier = speedMultiplier(forUsage: usage)
         }
 
-        // Sample inactive available readers if showAllSources or the menu is open, so all rows are live.
+        // Sample inactive available readers while the menu is open, so all rows are live.
         // They share this tick's `elapsed` (correct for counter-delta sources, whose baselines
         // are kept fresh by priming on engage). Return values are ignored — only the active source
         // drives speed.
-        if showAllSources || isMenuOpen {
+        if isMenuOpen {
             for source in LoadSource.allCases where source != activeLoadSource && telemetry.isSourceAvailable(source) {
                 _ = telemetry.sampleSource(source, elapsed: elapsed)
             }
@@ -5716,9 +5651,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         sampleOtherAssertions()
         updateKeepAwakeBar()
         refreshBatteryDiagnostics()
-        if !showAllSources {
-            primeInactiveSources()
-        }
+        primeInactiveSources()
         refreshSourceListState()
         refreshMenuMetrics()
         refreshPresetSelectionState()
@@ -5796,19 +5729,15 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             refreshSourceListState()
         }
 
-        if isAutoSpeed {
-            // Name the active self-throttle cause(s) rather than a generic "throttled" tag, so the
-            // line distinguishes true thermal throttling from Low Power Mode.
-            let reasons = loadReductionReasons
-            if reasons.isEmpty {
-                if !throttleStatusItem.isHidden { throttleStatusItem.isHidden = true }
-            } else {
-                let nextTitle = "↳ " + MenuTitle.slowingAnimation + " — " + reasons.joined(separator: ", ")
-                if throttleStatusItem.title != nextTitle { throttleStatusItem.title = nextTitle }
-                if throttleStatusItem.isHidden { throttleStatusItem.isHidden = false }
-            }
-        } else {
+        // Name the active self-throttle cause(s) rather than a generic "throttled" tag, so the line
+        // distinguishes true thermal throttling from Low Power Mode.
+        let reasons = loadReductionReasons
+        if reasons.isEmpty {
             if !throttleStatusItem.isHidden { throttleStatusItem.isHidden = true }
+        } else {
+            let nextTitle = "↳ " + MenuTitle.slowingAnimation + " — " + reasons.joined(separator: ", ")
+            if throttleStatusItem.title != nextTitle { throttleStatusItem.title = nextTitle }
+            if throttleStatusItem.isHidden { throttleStatusItem.isHidden = false }
         }
 
         // Refresh the single status item on the same cadence (2s tick + menuWillOpen).
@@ -6319,7 +6248,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Sample the other-holders list. Called from the 2s tick UNCONDITIONALLY — a deliberate exception to
-    // the active-only sampling ethos that gates `showAllSources`: the track line and the label tint show a
+    // the active-only sampling ethos (inactive readers are read only while the menu is open): the track line and the label tint show a
     // foreign hold with the menu closed, so the list has to stay current when nobody has the menu open.
     // Also called the moment it is read or can change under the user's hand — menuWillOpen, and
     // updateSleepPrevention right after our child is spawned or killed — so the menu and the line state
@@ -7011,7 +6940,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Store fresh counter baselines for readers that haven't been sampled while inactive, so their
-    // first real delta once show-all begins is measured over a single tick, not the whole dormant gap.
+    // first real delta once the menu opens is measured over a single tick, not the whole dormant gap.
     // elapsed=nil → each delta reader (cpu/gpu/network/disk/ane/bandwidth) stores its baseline and
     // warms up on the next 2s tick; instantaneous readers (memory/fan/battery/temperature) are point
     // reads, so this refreshes them immediately.
@@ -7567,8 +7496,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 loadSourceKey: activeLoadSource.key,
                 displayArgument: displayMode.rawValue,
                 batteryThresholdPercent: Int((keepAwakeBatteryThreshold * Tuning.percentScale).rounded()),
-                speedMultiplierOverride: config.speedMultiplierOverride,
-                showAllSources: showAllSources,
                 // Both keep-awake fields are withheld from a LOGIN ITEM, unlike the restart path: a pid
                 // means nothing at the next login (recycled, or simply gone), and a live binding is not
                 // an indefinite hold — baking it in as one would arm a stopping-condition-free window at
@@ -7714,14 +7641,14 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // self-imposed speed cap engages (or lifts) — or the new source takes over — without waiting for
     // the next loadSampleInterval tick. Consults the ACTIVE source. Changes nothing outside this app.
     private func reevaluateSpeedForCurrentConditions() {
-        guard isAutoSpeed, activeSourceHasSample else { return }
+        guard activeSourceHasSample else { return }
         speedMultiplier = speedMultiplier(forUsage: activeSourceCurrentUsage)
         refreshMenuMetrics()
     }
 
     // Single entry point for the power / thermal / battery observers. Keeps the two concerns
-    // independent: the speed recompute keeps its auto-speed guard (it no-ops under
-    // --speed-multiplier or before the first sample), while sleep prevention must run
+    // independent: the speed recompute keeps its auto-speed guard (it no-ops before
+    // the first sample), while sleep prevention must run
     // unconditionally so it can still DISENGAGE in those cases — so it does NOT piggyback on the
     // guarded recompute.
     private func conditionsDidChange() {
@@ -8226,8 +8153,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         activePreset?.speedProfile ?? defaultDescriptor?.speedProfile ?? Self.customSpeedProfile
     }
 
-    // True when animation speed is CPU-driven (no `--speed-multiplier` override).
-    private var isAutoSpeed: Bool { config.speedMultiplierOverride == nil }
 
     private func loadFrames(from path: String) -> Bool {
         guard let decoded = GifFrames.decode(path: path) else { return false }
