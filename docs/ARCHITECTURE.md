@@ -89,8 +89,8 @@ There is **one CLI grammar for two kinds of caller, three entry paths, and one s
                          v                 v                             v                   v
                   +---------------+ +---------------+             +---------------+ +-----------------+
                   | Mach          | | IOKit         |             | SMCClient     | | IOReportClient  |
-                  | CPU (total,   | | GPU (device,  |             | Fan RPM,      | | ANE power (W),  |
-                  |  P/E cluster),| |  rend/tiler), |             | Max die temp  | | DRAM bus BW     |
+                  | CPU (total,   | | GPU (device,  |             | Fan RPM,      | | GPUPH residency,|
+                  |  P/E cluster),| |  utilization),|             | Max die temp  | | DRAM bus BW     |
                   | Memory & swap | | Network, Disk,|             | (binary search| | (AMCC histogram |
                   |               | | Battery mA/diag             |  key table)   |  midpoint GB/s)   |
                   +---------------+ +---------------+             +---------------+ +-----------------+
@@ -143,8 +143,8 @@ Execution is governed by the `co-awake` zsh script: verb dispatch, the singleton
                                                                                         v
                                                                         +-------------------------------+
                                                                         | compile_if_stale              |
-                                                                        | swiftc -> .new -> mv, or the  |
-                                                                        | interpreted `swift` fallback  |
+                                                                        | swiftc -> .new -> mv; failure |
+                                                                        | exits 1, launches nothing     |
                                                                         +---------------+---------------+
                                                                                         |
                                                                                         v
@@ -162,7 +162,7 @@ Execution is governed by the `co-awake` zsh script: verb dispatch, the singleton
 - **`build`:** Exposes the compilation branch without launching the process. Used by the in-app self-updater to build newly pulled source code while the current instance remains live, and by `install.sh` and the login-item installer.
 - **Singleton Guard Before Compile:** On the `start` path, `pgrep -U "$(id -u)"` executes strictly before `compile_if_stale`, ensuring that duplicate launch requests never attempt concurrent compilation against the same target binary. A match means `start` forwards instead of launching (§ 8.4), with no compile: the resident process runs the previous build, and the binary on disk was built from it.
 - **Strict Concurrency Safety:** Compiled with Swift 5 `-strict-concurrency=complete`. All UI and state-managing classes are annotated `@MainActor`.
-- **Interpreted Fallback & Singleton Scope:** If `swiftc` compilation or the ad-hoc `codesign` fails, or toolchain elements are unavailable, the launcher falls back to interpreted execution via `swift CoAwake.swift`. This degraded emergency fallback is intentionally not singleton-guarded: the launcher's singleton check (`pgrep -U "$(id -u)" -f "/CoAwake( |$)"`) explicitly matches the compiled binary path to avoid false positives against editors holding `CoAwake.swift` open or background `swiftc` builds, while the interpreted fallback process executes directly under `/usr/bin/swift`.
+- **No Fallback:** If `swiftc` or the ad-hoc `codesign` fails, the launcher exits 1 and launches nothing. There is no interpreted fallback, so every running instance is the signed, singleton-guarded binary.
 
 ---
 
@@ -224,7 +224,7 @@ if advanced { renderCurrentFrame() }                                        // l
 
 ## 4. Hardware Telemetry & Scaling Subsystems
 
-The application includes ten unprivileged telemetry monitors, owned by `TelemetryCore` (§ 4.7) and sampled by the GUI every 2 seconds (`Tuning.loadSampleInterval`).
+The application includes nine unprivileged telemetry monitors, owned by `TelemetryCore` (§ 4.7) and sampled by the GUI every 2 seconds (`Tuning.loadSampleInterval`).
 
 ```
 +-----------------------------------------------------------------------------------------------------------------------+
@@ -234,20 +234,19 @@ The application includes ten unprivileged telemetry monitors, owned by `Telemetr
 +------------------------+---------------------------+-----------------------+------------------------------------------+
 | CPULoadMonitor         | host_processor_info()     | Core tick deltas      | Direct percentage (0.0..1.0); P/E split  |
 | MemoryLoadMonitor      | host_statistics64()       | Pages, swapins/outs   | Direct RAM used fraction (0.0..1.0)      |
-| GPULoadMonitor         | IOReport + IOAccelerator  | GPUPH residency %     | Direct percentage (0.0..1.0); Rend/Tiler |
+| GPULoadMonitor         | IOReport + IOAccelerator  | GPUPH residency %     | Direct percentage (0.0..1.0)             |
 | SMCClient (Fan)        | AppleSMCKeysEndpoint      | F{n}Ac / F{n}Mx RPM   | Fastest fan RPM / Max RPM (0.0..1.0)     |
 | SMCClient (Temp)       | AppleSMCKeysEndpoint      | Tpx/Tex / Tp*a max °C | Direct 0°C .. 100°C linear clamp         |
 | NetworkLoadMonitor     | getifaddrs() (AF_LINK)    | Interface byte deltas | Stateless log10 scale (0.1..1000 MiB/s)  |
 | DiskLoadMonitor        | IOBlockStorageDriver      | Drive byte deltas     | Stateless log10 scale (1..10000 MiB/s)   |
 | BatteryLoadMonitor     | IOKit Power Sources       | Charge %, Discharge A | Direct charge fraction (0.0..1.0)        |
-| ANELoadMonitor         | IOReport (Energy Model)   | Millijoules delta     | Stateless log10 scale (0.1..10 W)        |
 | BandwidthLoadMonitor   | IOReport (PMP / DCS BW)   | AMCC residency hist   | Stateless log10 scale (10..1000 GB/s)    |
 +------------------------+---------------------------+-----------------------+------------------------------------------+
 ```
 
-Two readers publish a second figure on the row they already own rather than a row of their own: the
-CPU's P/E cluster split (§ 4.1) and the GPU's Renderer/Tiler split (§ 4.9). Neither is a source, so
-neither can drive the animation — they answer *which part* of a chip the driving figure came from.
+One reader publishes a second figure on the row it already owns rather than a row of its own: the
+CPU's P/E cluster split (§ 4.1). It is not a source, so it cannot drive the animation — it answers
+*which part* of the chip the driving figure came from.
 
 ### 4.1 CPU Load Monitoring (`CPULoadMonitor`)
 
@@ -323,7 +322,7 @@ the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The wh
 
 ### 4.4 Stateless Logarithmic Scaling (`Tuning.logScale`)
 
-For wide-dynamic-range rate signals without a percentage ceiling (network bytes/sec, disk bytes/sec, ANE watts, DRAM bus GB/s), `Tuning.logScale` maps $[0, \text{ceiling}]$ monotonically and statelessly to $[0, 1]$:
+For wide-dynamic-range rate signals without a percentage ceiling (network bytes/sec, disk bytes/sec, DRAM bus GB/s), `Tuning.logScale` maps $[0, \text{ceiling}]$ monotonically and statelessly to $[0, 1]$:
 
 $$\text{load}(x) = \text{clamp}\left(\frac{\log_{10}(1 + x / \text{unit})}{\log_{10}(1 + \text{ceiling} / \text{unit})},\ 0.0,\ 1.0\right)$$
 
@@ -331,101 +330,28 @@ $$\text{load}(x) = \text{clamp}\left(\frac{\log_{10}(1 + x / \text{unit})}{\log_
 - Each order-of-magnitude step above `unit` adds an equal visual band across the 12-bar trace chart and speed range;
 - Zero state, zero history drift: the same physical rate always maps to the exact same bar height and animation speed.
 
-### 4.5 The `IOReport` Binding & Neural Engine Power (`IOReportClient`, `ANELoadMonitor`)
+### 4.5 The `IOReport` Binding (`IOReportClient`)
 
-The only private API in the app, and the two readers built on it. It exists because the NPU is the one busy
-state the other nine cannot see: on-device inference (Apple Intelligence, CoreML, MLX's ANE backend,
-Vision) runs the Neural Engine while CPU and GPU utilization sit near idle, so every other source
-reports a quiet machine while it is working hard.
+The only private API in the app, used by two readers: GPU utilization (`GPUPH`, § 4.9) and DRAM bus
+bandwidth (`AMCC`, § 4.8).
 
-**Why `IOReport` does not breach the unprivileged tenet.** `IOReport` is the user-space interface
-`powermetrics` reads energy from — no root, no kext, no entitlement, no system state mutated. What it
-lacks is a public *header*, not permission. The entry points are therefore bound at runtime with
-`dlopen`/`dlsym` behind `@convention(c)` signatures, and every failure along that path (missing dylib,
-missing symbol, missing group, missing rail) collapses into `isAvailable == false` — never a trap, and
-never a fabricated reading. This keeps the single-file, zero-dependency build intact: no bridging
-header, no linker flag, no `Package.swift`.
-
-**The dylib path is load-bearing.** As of macOS 26 there is no `IOReport.framework` on disk *or in the
-dyld shared cache*, so `dlopen` of the framework path fails outright. The symbols ship in
-`/usr/lib/libIOReport.dylib`.
-
-**One binding, one subscription per reader.** `IOReportClient` holds the `dlopen` and the symbol
-table; each reader opens its own subscription through it. The binding is shared because a second
-`dlopen` would leave two copies of the symbol list to keep in step, and `IOReportClient.shared`
-being non-nil *is* "the library is bound", so no reader carries its own probe flag for it. The
-subscriptions are **not** shared: each is narrowed to the rows its reader may see, and the per-sample
-cost is the kernel round trip over the subscribed set — measured here at ~3 ms for a single row
-against ~10 ms for the whole `DCS BW` group. A merged subscription would charge every reader for
-every other reader's rows.
-
-**Stateful delta sampling, not a point read.** Unlike every other monitor, `IOReport` is a
-subscription API. A subscription is opened for the life of the process (the `SMCClient` precedent —
-one long-lived handle, never a per-sample open), and a reading is the difference between two samples.
-Both channel shapes come through the same delta: a **simple** channel carries one accumulated integer
-(the ANE's millijoules), a **state** channel carries a residency histogram (the bus's
-time-per-bandwidth-bucket, § 4.8).
-
-```
-           +-------------------------------------------------------------+
-           |                     IOReportClient.shared                   |
-           |   dlopen("/usr/lib/libIOReport.dylib", RTLD_LAZY) -> dlsym  |
-           +------------------------------+------------------------------+
-                                          |
-                  +-----------------------+-----------------------+
-                  | subscribe(...)                                | subscribe(...)
-                  v                                               v
-   +------------------------------+                +------------------------------+
-   | ANELoadMonitor               |                | BandwidthLoadMonitor         |
-   | Group: "Energy Model"        |                | Group: "PMP", Sub: "DCS BW"  |
-   | Filter: keeps "ANE" row      |                | Filter: keeps "AMCC" rows    |
-   +--------------+---------------+                +--------------+---------------+
-                  |                                               |
-                  v                                               v
-   +------------------------------+                +------------------------------+
-   | Subscription:                |                | Subscription:                |
-   | IOReportCreateSubscription   |                | IOReportCreateSubscription   |
-   | (&subscribed out-parameter)  |                | (&subscribed out-parameter)  |
-   +--------------+---------------+                +--------------+---------------+
-                  |                                               |
-                  | Delta Sampling (2s GUI or snapshotWindow)     | Delta Sampling
-                  v                                               v
-   +------------------------------+                +------------------------------+
-   | S1 = IOReportCreateSamples() |                | S1 = IOReportCreateSamples() |
-   | S2 = IOReportCreateSamples() |                | S2 = IOReportCreateSamples() |
-   | D  = CreateSamplesDelta(S1,S2)|               | D  = CreateSamplesDelta(S1,S2)|
-   +--------------+---------------+                +--------------+---------------+
-                  |                                               |
-                  v                                               v
-   +------------------------------+                +------------------------------+
-   | Simple Channel (Accumulated):|                | State Channel (Residency):   |
-   | P = delta_mJ / delta_sec => W|                | Weighted mean across bucket  |
-   | Tuning.logScale(0.1..9.9 W)  |                |  midpoints => GB/s rate      |
-   |                              |                | Tuning.logScale(10..1000GB/s)|
-   +------------------------------+                +------------------------------+
-```
-
+- **Why it does not breach the unprivileged tenet.** `IOReport` is the user-space interface
+  `powermetrics` reads from — no root, no kext, no entitlement, no system state mutated. It lacks a
+  public header, not permission, so the entry points are bound at runtime with `dlopen`/`dlsym` behind
+  `@convention(c)` signatures. Every failure (missing dylib, symbol, group or row) collapses into
+  `isAvailable == false`: never a trap, never a fabricated reading, and no bridging header, linker flag
+  or `Package.swift`.
+- **The dylib path is load-bearing.** As of macOS 26 there is no `IOReport.framework` on disk or in the
+  dyld shared cache; the symbols ship in `/usr/lib/libIOReport.dylib`.
+- **One binding, one subscription per reader.** `IOReportClient.shared` being non-nil *is* "the library
+  is bound". Subscriptions are not shared: each is narrowed to its reader's rows, because the per-sample
+  cost is the kernel round trip over the subscribed set (~3 ms for one row against ~10 ms for the whole
+  `DCS BW` group).
+- **Stateful delta sampling.** A subscription lives for the process, and a reading is the difference
+  between two samples, so both readers warm up one tick.
 - **The subscribed-channels out-parameter is not optional.** Passing `nil` makes
-  `IOReportCreateSubscription` return `nil` on hardware that supports the API perfectly well — which
-  would read as "no Neural Engine" on *every* Apple Silicon Mac. It must receive a real pointer.
-- **Unit labels are read per row, never assumed.** One sample mixes units across rails — measured on an
-  M4 Max, 322 of 328 channels report `mJ`, five `uJ`, and the GPU's own row `nJ`.
-- **The channel list is filtered to the ANE rail before subscribing.** The group cannot be narrowed by
-  subgroup (every energy row reports an empty one), so the desired-channel list is filtered by hand.
-  This is a small win for this reader — 3.6 ms → 2.8 ms per sample+delta, because the cost is the
-  kernel round trip and not the row count — but it states in code exactly which rail this reader may
-  see, and on the bus's 94-row group (§ 4.8) the same narrowing is worth considerably more.
-- **No sleep-gap special case is needed.** `elapsed` comes from `systemUptime`, which does not advance
-  while the machine is asleep, and neither does the energy counter.
-
-**Normalization.** Watts are unbounded and vary by chip tier, so the reading maps through `Tuning.logScale` (`unit = 0.1 W`, `ceiling = 9.9 W`). A power-gated NPU reads a hard, exact `0` (`0%` load); measured on an M4 Max: `0` W idle, 0.24–0.32 W under Vision accurate text recognition, and 1.4–3.7 W under image-featureprint, saliency, and body-pose inference.
-
-**Accepted cost.** This is the most expensive reader in the suite. `IOReportCreateSamples` costs ~2.9 ms
-per call and is effectively the entire per-tick cost (the delta and the single-row scan measure 0.001 ms
-each), which no filtering on this side reduces. Measured on the real binary over a 20-sample window:
-0.40% of a core with `--load-source ane` against 0.12% for `cpu`/`fan` and 0.18% for `temperature`. It is
-paid only when ANE is the active source or during open-menu / `--show-all-sources` sampling — active-only sampling is
-unchanged — and it buys the one signal nothing else in the app can report.
+  `IOReportCreateSubscription` return `nil` on hardware that supports the API, so it always receives a
+  real pointer.
 
 ### 4.6 Battery Telemetry & Static Diagnostics (`BatteryDiagnosticsReader`)
 
@@ -442,7 +368,6 @@ Battery telemetry operates across two distinct time domains to honor the unprivi
    - **Normalizations**: Extracts mAh capacities (`FullChargeCapacity` / `AppleRawMaxCapacity`, `NominalChargeCapacity`, and `DesignCapacity`) from `AppleSmartBattery`'s nested `BatteryData` dictionary on Apple Silicon as well as top-level properties on Intel Macs, avoiding the top-level `MaxCapacity = 100` state-of-charge denominator trap. Computes service recommendation conditions when health falls below 80% or `PermanentFailureStatus != 0`.
    - **Presentation**: While loaded, adds health and cycles to the `Diagnostics ▸` battery row (`Battery: AC · 100% health · 113 cycles`), puts the condition and capacity into the status item's VoiceOver label (`Normal · 8478/8579 mAh`), and provides the root battery row's multi-line tooltip with granular mAh capacities. The root row itself stays one primary value (`Battery: 80%`).
    - **Graceful Desktop Omission**: On AC-only desktop Macs lacking an `AppleSmartBattery` service, the reader cleanly returns `nil`, and the menu seamlessly preserves standard desktop AC status with zero visual defects or overhead.
-   - **Observability without behavior change**: `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1` prints one line at launch and one per menu open. It reads a throwaway copy and never assigns the cached field, so the hook cannot make the menu render the diagnostics branch at a moment the menu was never open — the reason it is not wired into `sampleSystemLoad()` where the other `LOG_*` hooks sit.
 
 `CO_AWAKE_FORCE_BATTERY=<pct>[:battery|:ac]` pins the charge and power state on `BatteryLoadMonitor` itself, not on a caller. Two places in the app read `IOPSCopyPowerSourcesInfo` — Keep Awake's suspension policy (§ 7.2) and this reader — and a hook honored by only one of them would let them disagree about the same battery in the same run. Current (mA) is left real: the hook simulates a charge and a power state, nothing else. On a desktop it also makes the reader *answer*, which is the only way a machine with no battery can exercise the path at all.
 
@@ -477,7 +402,7 @@ The core never imports a display concept. It returns MB/s, °C, W, RPM, %, A —
 | Exit | `0` a snapshot was printed (even if degraded) · `1` usage error · `2` binary not built (launcher only, names `build`) |
 | Latency | One process start plus one sampling window. ~290 ms wall measured on an M4 Max, dominated by the window |
 
-The rate readings (network, disk, swap, battery current, ANE) are counter deltas and do not exist at a single instant, so the path samples, waits `Tuning.snapshotWindow`, samples again against the *measured* gap, and prints. The budget is therefore a window, not a syscall: a sub-10 ms snapshot could only carry the point readings, and splitting the schema into fast keys and slow keys would be two schemas.
+The rate readings (network, disk, swap, battery current) are counter deltas and do not exist at a single instant, so the path samples, waits `Tuning.snapshotWindow`, samples again against the *measured* gap, and prints. The budget is therefore a window, not a syscall: a sub-10 ms snapshot could only carry the point readings, and splitting the schema into fast keys and slow keys would be two schemas.
 
 **Honest telemetry contract.** `snapshot` is the machine-vitals probe an agent reaches for before or during heavy work, and the keys an agent gates on — `memory_pressure`, `power_source`, `thermal`, `temp_c` — are exactly the ones where a fallback does damage. A fallback to `"normal"`, `"ac"`, `"nominal"` or a scale floor converts "could not ask" into a green light, and the caller cannot tell the two apart. So none exists: a refused `sysctl` (sandboxes return `EPERM`), an IOPS call with no answer, a UPS supply (neither word in the vocabulary), a thermal level this build cannot name, or every die cluster power-gated each leave the key out. The caller owns the decision for an absent key; absence means unknown, not fine. The GUI keeps its own fallbacks — a menu annotation that reads "nominal" for an unknown level misleads no automated decision — which is why `KernelThermalPressure` has a display read and a snapshot read.
 
@@ -486,7 +411,7 @@ The rate readings (network, disk, swap, battery current, ANE) are counter deltas
 **Schema.** `v` is the contract version and the only field always present; every other key appears when its reader answered. Names carry their unit — `_mibs` is MiB/s (the menu writes "MB/s" as display shorthand: same number, not a second fact). Adding a field is not a version bump; removing one or changing what it means is, and consumers read by key and ignore what they do not know.
 
 ```json
-{"v":1,"power_source":"ac","memory_pressure":"normal","cpu_pct":14.2,"cpu_p_pct":9.8,"cpu_e_pct":27.4,"cpu_p_cores":12,"cpu_e_cores":4,"mem_pct":41.0,"swap_mibs":0.00,"bw_gbps":58.3,"gpu_pct":28.0,"gpu_rend_pct":26.0,"gpu_tiler_pct":11.0,"net_rx_mibs":1.40,"net_tx_mibs":0.20,"disk_read_mibs":0.00,"disk_write_mibs":3.10,"fan_rpm":[2160],"battery_pct":96.0,"battery_a":0.80,"battery_health_pct":100.0,"battery_cycles":116,"temp_c":78.0,"thermal":"nominal","ane_w":0.00}
+{"v":2,"power_source":"ac","memory_pressure":"normal","cpu_pct":14.2,"cpu_p_pct":9.8,"cpu_e_pct":27.4,"cpu_p_cores":12,"cpu_e_cores":4,"mem_pct":41.0,"swap_mibs":0.00,"bw_gbps":58.3,"gpu_pct":28.0,"net_rx_mibs":1.40,"net_tx_mibs":0.20,"disk_read_mibs":0.00,"disk_write_mibs":3.10,"fan_rpm":[2160],"battery_pct":96.0,"battery_a":0.80,"battery_health_pct":100.0,"battery_cycles":116,"temp_c":78.0,"thermal":"nominal"}
 ```
 
 | Field | Unit | Reader | Absent when |
@@ -501,7 +426,6 @@ The rate readings (network, disk, swap, battery current, ANE) are counter deltas
 | `swap_mibs` | MiB/s | `MemoryLoadMonitor` swap rate | swap counters unreadable |
 | `bw_gbps` | GB/s | `BandwidthLoadMonitor` (§ 4.8) | no AMCC bus histogram |
 | `gpu_pct` | % | `GPULoadMonitor` | no readable accelerator |
-| `gpu_rend_pct` · `gpu_tiler_pct` | % | `GPULoadMonitor` pipeline split (§ 4.9) | driver publishes no such key — both absent together |
 | `net_rx_mibs` · `net_tx_mibs` | MiB/s | `NetworkLoadMonitor` | — |
 | `disk_read_mibs` · `disk_write_mibs` | MiB/s | `DiskLoadMonitor` | — |
 | `fan_rpm` | RPM, one entry per fan | `FanLoadMonitor` (SMC) | fanless machine |
@@ -510,13 +434,12 @@ The rate readings (network, disk, swap, battery current, ANE) are counter deltas
 | `battery_health_pct` · `battery_cycles` | % · int | `BatteryDiagnosticsReader` | desktop or battery service unavailable |
 | `temp_c` | °C, hottest die sensor | `TemperatureLoadMonitor` (SMC) | no readable `Tp**` cluster, or every cluster parked |
 | `thermal` | `nominal` · `fair` · `serious` · `critical` | `KernelThermalPressure` | the OS reports a level this build cannot name |
-| `ane_w` | W | `ANELoadMonitor` (IOReport) | channel absent |
 
-Precision follows the reader, not the field: percentages and °C carry one decimal, rates, watts and amps two, RPM none — each finer than the hardware's own resolution. The line is assembled by hand rather than by `JSONEncoder`, because the contract fixes the key order and the per-unit precision and an encoder gives neither.
+Precision follows the reader, not the field: percentages and °C carry one decimal, rates and amps two, RPM none — each finer than the hardware's own resolution. The line is assembled by hand rather than by `JSONEncoder`, because the contract fixes the key order and the per-unit precision and an encoder gives neither.
 
 **Launcher dispatch.** `snapshot` goes to the binary ahead of both the singleton guard and `compile_if_stale`, with argv unchanged (the no-arguments rule is the binary's to enforce, since it owns the usage text). The source being newer than the binary is deliberately not consulted: a reading from the previous build is still a true reading, and compiling here would put a `swiftc` race back in front of the very guard that exists to prevent one (§ 2). A missing binary is one stderr line naming `build` and exit 2.
 
-**Headless is measured, not assumed.** The GPU (IOAccelerator), SMC and IOReport readers are kernel-side and were *expected* to answer with no WindowServer connection. `tests/qa.sh` §2a is what turns that into a measurement: it runs in the core tier, which never boots a GUI, and asserts the always-present keys are there rather than only that the JSON parses — a snapshot degrading to `{"v":1}` would otherwise pass "absent when unavailable" while telling the truth about nothing. The categorical keys are asserted the other way round: absence is a NOTE, a value outside the vocabulary is the failure.
+**Headless is measured, not assumed.** The GPU (IOAccelerator), SMC and IOReport readers are kernel-side and were *expected* to answer with no WindowServer connection. `tests/qa.sh` §2a is what turns that into a measurement: it runs in the core tier, which never boots a GUI, and asserts the always-present keys are there rather than only that the JSON parses — a snapshot degrading to `{"v":N}` would otherwise pass "absent when unavailable" while telling the truth about nothing. The categorical keys are asserted the other way round: absence is a NOTE, a value outside the vocabulary is the failure.
 
 **Headless negative space.** `snapshot` emits the full JSON snapshot line exclusively. Single-field extraction (`--query`), admission gating (`--check`), and agent tool-schema export (`--tool-spec`) are explicitly declined: rate counters require a discrete integration window (querying $N$ fields costs $N \times 200\text{ ms}$ vs. single 200 ms `snapshot | jq`), admission thresholds belong to caller orchestrators, and static schema export introduces drift without active consumers. Re-proposal requires a caller environment that demonstrably cannot pipe stdout or an external agent harness that dynamically ingests CLI tool schemas.
 
@@ -544,14 +467,14 @@ time it spent in each bandwidth bucket. Channels are the `AMCC…RD+WR` rows of 
   pins an idle Mac at a flat 32 GB/s, because nearly all of its residency sits in the bottom bucket.
   Taking the midpoint from *consecutive* edges rather than assuming a fixed step also survives a chip
   that spaces its buckets differently.
-- **The result is already a rate.** A residency-weighted mean of GB/s buckets is GB/s; unlike the
-  ANE's joules it is **not** divided by the sample interval. Two samples are still needed — the
+- **The result is already a rate.** A residency-weighted mean of GB/s buckets is GB/s, so it is **not**
+  divided by the sample interval. Two samples are still needed — the
   histogram is differenced — so the reader warms up one tick like every other delta source.
 - **Per-die means are summed, not pooled.** Each `AMCC` row is one controller; pooling their buckets
   into one mean would report a single die's rate as the whole chip's.
 - **Only `AMCC` rows are read.** The group is 94 channels of 32 buckets on an M4 Max, and the
   per-agent rows beside it (`EACC`/`PACC`/`AGX`/`DISP…`) cap at the bottom bucket and cannot
-  attribute a high whole-chip rate. Subscribing to the one row also keeps the sample near the ANE's
+  attribute a high whole-chip rate. Subscribing to the one row also keeps the sample near
   ~3 ms rather than the group's ~10 ms (§ 4.5).
 - **A silent histogram is no reading, not a zero.** Zero total residency returns `nil`, so the source
   reports unavailable rather than a confident 0.0 GB/s.
@@ -566,7 +489,7 @@ says so where it stops.
 
 > When benchmarking memory bus throughput under load, synthetic buffer copy loops must actively read destination memory back; otherwise, compiler dead-store elimination at `-O2` removes the memory writes, leaving threads spinning in CPU cache over an idle memory bus.
 
-### 4.9 GPU Utilization & the Pipeline Split (`GPULoadMonitor`)
+### 4.9 GPU Utilization (`GPULoadMonitor`)
 
 On Apple Silicon, primary GPU utilization is measured over the sampling window via `IOReport` (group
 `GPU Stats`, subgroup `GPU Performance States`, channel `GPUPH`), computing the active residency
@@ -575,21 +498,15 @@ sub-millisecond point-read spikes of `IOAccelerator`'s `Device Utilization %` an
 `powermetrics`.
 
 `PerformanceStatistics` is also copied from the IORegistry entry matching provider class `IOAccelerator`
-(falling back to `AGXAccelerator`) to supply the Renderer/Tiler pipeline split, and serves as the
-primary device utilization fallback on hardware without `GPUPH` (e.g. Intel Macs):
+(falling back to `AGXAccelerator`) as the device utilization fallback on hardware without `GPUPH`
+(e.g. Intel Macs):
 
 | Source / Key | Row clause | Meaning |
 |---|---|---|
 | `IOReport` `GPUPH` (fallback: `Device Utilization %`) | the GPU figure itself | drives the animation when GPU is the source |
-| `Renderer Utilization %` | `· Renderer 46%` | shading and compute work |
-| `Tiler Utilization %` | `· Tiler 19%` | the geometry/binning stage a tile-based GPU runs ahead of it |
 
 - **An entry with no `Device Utilization %` is not a usable accelerator** and is skipped entirely,
   rather than counted as an idle one — which would drag the max down on a machine that has two.
-- **The split comes from the winning entry**, not from an independent max per key: the three figures
-  describe one accelerator's pipeline, and mixing two GPUs' halves would describe neither.
-- **A missing half is an absent reading, not a zero.** The row clause is dropped and the snapshot keys
-  are absent; a `0` here is a real reading and means that half of the pipeline was idle.
 
 ### 4.10 Telemetry Scope & Negative Space
 
@@ -650,7 +567,6 @@ The engine reduces its own footprint under thermal or battery strain.
 - **No new telemetry source, no new timer, no new sample.** It reads a property the app already observes, inline in `refreshMenuMetrics()` — so it is evaluated on that method's existing cadence (the 2s tick and `menuWillOpen`) and adds no cache, no timer of its own, and no IOKit call.
 - **`.fair` does not annotate.** That is headroom narrowing, not the kernel clocking anything down.
 
-It also closes a gap: `throttleStatusItem` is set only in the `isAutoSpeed` branch, so on a fixed `--speed-multiplier` the menu previously carried no thermal indication at all — and its wording could not simply be un-gated, since in that mode the app is not slowing anything.
 
 **Wiring invariant.** `loadReductionReasons` and `isUnderPowerPressure` read `ProcessInfo.thermalState` directly and must never consult `KernelThermalPressure`. The type is display-only, which is what keeps its `CO_AWAKE_FORCE_THERMAL` hook an input simulator rather than a hook that moves a business decision (§ 10). `CO_AWAKE_LOG_THERMAL` prints the level, the derived gate, the row it produced and the self-throttle row's state together, so a headless test asserts the separation instead of trusting it.
 
@@ -769,7 +685,7 @@ plain click and the slot carries `handleStatusItemClick(_:)` the rest of the tim
 | **Dual-Slot Menu Bar Item (`labelItemLeft`/`Right`)** | DECLINED | WindowServer owns status-item screen placement and offers no relative group-pinning API. On saturated/notched menu bars, macOS scatters adjacent items, interleaving foreign menu items between icon and label. Furthermore, an idle length-0 item still consumes ~16 pt of system margin. | Zero scatter; zero lateral jitter; single-item minimal status bar footprint. | macOS provides an official, non-deprecated API to atomically pin and group multiple status items together. |
 | **Custom Text Labels (`--label <text>`)** | DECLINED | Arbitrary user string labels introduce non-telemetry visual noise into a dedicated load-monitoring utility, requiring modal prompt dialogs, character length clamps, and complex string sanitization. | Zero non-telemetry noise; single-purpose load visualization. | An explicit multi-instance identification use case that cannot be addressed via preset choice or standard OS notifications. |
 | **Left / Right Slot Position Selection** | DECLINED | Position selection was an artifact of the dual-slot model. With a single unified status item, there is no neighbor to order against. | Interface minimalism; zero redundant configuration knobs. | Multi-slot architecture is reintroduced under a verified grouping API. |
-| **A separate "which source drives it" submenu beside read-only readout rows** | DECLINED — the readout row *is* the selector (§ 6.5) | The same ten-source list shown twice is two entry points for one decision. The accepted cost is a misclick: a click on a different row runs `setLoadSource`, which clears `loadHistory` (sources differ in unit — %, GB/s, RPM, °C, W — so a normalized history cannot be spliced across them), resets the sample baseline, re-derives speed and persists the new source. Clicking back does not restore the cleared trace, and the change can be invisible (fixed `--speed-multiplier`, similar load, frozen display). Bounded because the trace holds `labelChartBarCount` (12) samples at 2 s — about 24 s, rebuilt by itself — and a click on the already-selected row is a no-op (`selectLoadSource` and `setLoadSource` both guard `source != activeLoadSource`). | One action, one entry point. | The trace window grows to minutes, or any non-rebuildable accumulator (a long-window mean) is added, so a misclick stops costing "about 24 s". |
+| **A separate "which source drives it" submenu beside read-only readout rows** | DECLINED — the readout row *is* the selector (§ 6.5) | The same nine-source list shown twice is two entry points for one decision. The accepted cost is a misclick: a click on a different row runs `setLoadSource`, which clears `loadHistory` (sources differ in unit — %, GB/s, RPM, °C, W — so a normalized history cannot be spliced across them), resets the sample baseline, re-derives speed and persists the new source. Clicking back does not restore the cleared trace, and the change can be invisible (fixed `--speed-multiplier`, similar load, frozen display). Bounded because the trace holds `labelChartBarCount` (12) samples at 2 s — about 24 s, rebuilt by itself — and a click on the already-selected row is a no-op (`selectLoadSource` and `setLoadSource` both guard `source != activeLoadSource`). | One action, one entry point. | The trace window grows to minutes, or any non-rebuildable accumulator (a long-window mean) is added, so a misclick stops costing "about 24 s". |
 | **Sorting or hiding readout rows by live value** | DECLINED | While the menu is open, `refreshSourceListState()` rewrites titles every `loadSampleInterval` (2 s). A reorder in the same write swaps the `NSMenuItem` under the pointer for a different source; with clickable rows that is a wrong driver selection plus the history clear above. | Click targets do not move while the menu is open. | AppKit offers a native "freeze order while tracking, reorder on next open" mechanism, measured at zero displacement during tracking. |
 | **Keep Awake first row as an `NSSwitch` custom view** | DECLINED | An `NSMenuItem` with a `view` leaves standard target/action dispatch and menu keyboard navigation (arrows + Return), does not close the menu on click, and needs a hand-written AX role — a second interaction model inside one menu. | Standard `NSMenuItem`s only; keyboard and VoiceOver take AppKit's default path. | macOS ships a native, non-custom-view toggle menu item API. |
 | **Hiding `Runner Preset ▸` outside GIF mode** | DECLINED | `selectPreset` switches a non-GIF display back to `.gif`, so choosing a preset shows its effect at once. Hiding it costs two menu round trips (Display Mode → Runner GIF, menu closes, reopen → Runner Preset). | A preset is always discoverable and takes effect in one click. | A preset must stop implying the display mode (e.g. presets start styling the trace). |
@@ -790,16 +706,14 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
   |     Brave Browser (display)                      |  <- one indented row per holder, uncapped,
   |     caffeinate (idle)                            |     display-holders first, then alphabetical
   |--------------------------------------------------|
-  | * CPU: 12%                                       |  <- 10 readout rows = one radio group (hover for split)
+  | * CPU: 12%                                       |  <- 9 readout rows  = one radio group (hover for split)
   |   Memory: 64%                                    |     click -> setLoadSource
   |   ...                                            |     unavailable source -> row hidden
-  |   ANE: 0.31 W                                    |
   |   -> Slowing animation - thermal                 |  <- only while self-throttling (§ 5.2)
   |--------------------------------------------------|
   | * Runner GIF                                   > |  <- 3-option display mode radio group;
   |   Trace Chart                                    |     Runner GIF submenu holds the 10 GIF presets
   |   Live Value                                     |
-  |   Indicator Bar Tint                           > |  <- shown only when a colored GIF is active
   |--------------------------------------------------|
   | * Start at Login                                 |
   |   Check for Updates...                           |  <- or "Update to vX.Y.Z..." when a newer tag is known
@@ -816,8 +730,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
   it is accepted are in § 6.4.
 - **Row order is fixed** (`LoadSource.allCases`), never by value (§ 6.4): titles change every 2 s while
   the menu is open; positions never do.
-- **One primary value per root row, secondary splits in hover tooltips.** Which half of the chip, which
-  pipeline stage, which fan, or battery health/cycles — those secondary splits live on each root row's
+- **One primary value per root row, secondary splits in hover tooltips.** Which half of the chip, which fan, or battery health/cycles — those secondary splits live on each root row's
   `toolTip` (`sourceTooltipText(for:)` / `breakdownText(for:)`), eliminating duplicate hardware rows.
 - **`Keep Awake For ▸`** holds the duration/process window selector and, as its last row, the battery
   release threshold.
@@ -835,8 +748,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
   alphabetical — the same ordering `AwakeHold` names its holder from, so the named holder is the first
   row. `CO_AWAKE_LOG_ASSERTIONS` keeps printing the monitor's own alphabetical list.
 - **Top-level Display Mode radio group (`Runner GIF ▸` · `Trace Chart` · `Live Value`):** `Runner GIF ▸`
-  carries the GIF preset submenu (`makePresetsSubmenu()`); `Indicator Bar Tint ▸` appears directly below
-  when a full-color GIF preset is active in `Runner GIF` mode. `Start at Login` and the single update row
+  carries the GIF preset submenu (`makePresetsSubmenu()`). `Start at Login` and the single update row
   (`Check for Updates…` / `Update to vX.Y.Z…`, § 9.2) live in the bottom section alongside `About` and `Exit`.
 - **Refresh cadence:** no menu-specific timer. Readouts follow `refreshMenuMetrics()` (2 s tick +
   `menuWillOpen`); the first row's countdown follows the existing 1 s ticker (§ 6.2), which runs in
@@ -925,7 +837,7 @@ Sleep inhibition integrates directly into the visualizer while observing system-
 
 ### 7.2 Safety Floor & Configurable Thresholds
 
-- **Configurable Battery Release:** Defaults to 20% (`Tuning.batteryLowThresholdDefault`), adjustable via CLI `--battery-threshold` or `Keep Awake For ▸ Battery Release Threshold ▸`, whose parent row carries the current value (`: 20%` / `: Never`) and a tooltip stating that the 5% release still applies — under `Never` too. The accepted range is **6%–100%** (`Tuning.batteryThresholdMin`…`batteryThresholdMax`), or `Never` / `0`; the menu offers 10 / 15 / 20 / 30% as rows plus `Custom…` for any whole percent in range. The minimum sits **above** the 5% floor on purpose, so no setting can reach it.
+- **Configurable Battery Release:** Defaults to 20% (`Tuning.batteryLowThresholdDefault`), adjustable via CLI `--battery-threshold` or `Keep Awake For ▸ Battery Release Threshold ▸`, whose parent row carries the current value (`: 20%` / `: Never`) and a tooltip stating that the 5% release still applies — under `Never` too. The accepted range is **6%–100%** (`Tuning.batteryThresholdMin`…`batteryThresholdMax`), or `Never` / `0`; the menu offers 10 / 15 / 20 / 30% and `Never` as rows; any other whole percent in range comes from the CLI. The minimum sits **above** the 5% floor on purpose, so no setting can reach it.
 - **5% Hard Critical Floor:** `Tuning.batteryCriticalThreshold` (0.05). If battery drops to $\le 5\%$, all sleep assertions release immediately, overriding manual user overrides.
 - **The 5% floor is not a menu setting.** No threshold row, CLI value or restored state reaches it: `Tuning.batteryThresholdMin` (6%) sits above it and `KeepAwakeSuspension.batteryCritical` is non-overridable by construction. Changing it is a change to this section, never a menu option.
 - **Low Battery Override Floor:** Arming Keep Awake while already below the threshold sets `keepAwakeBatteryOverride`, honoring user intent down to the 5% hard floor. An explicit "arm anyway" override is honored strictly between the configured threshold (e.g. 20%) and 5%; it deliberately never extends below the 5% physical floor into a hard power-off.
@@ -1085,17 +997,17 @@ Two root rows carry more than a number, and both exist for **honesty**:
   watched for at that moment, so it stays on the root row.
 
 **Secondary splits live on each root row's hover tooltip** via `sourceTooltipText(for:)` / `breakdownText(for:)`
-(CPU P/E, GPU Renderer/Tiler, swap used/total and swap rate, temperature sensor spread and count,
+(CPU P/E, swap used/total and swap rate, temperature sensor spread and count,
 multi-fan RPM, and battery health/cycles/capacity). A tooltip split is populated only when **both** layers hold:
 
 ```
   telemetry.hasSample(source)                <- source-level: any sample at all
   AND  the reader's own field-level flag     <- per clause: hasSwapSample, hasSwapRateSample,
-                                                non-nil GPU halves / CPU split, non-empty perFan
+                                                non-nil CPU split, non-empty perFan
 ```
 
-Both layers are needed because several readers keep their last cache on a failed read: the GPU halves,
-`perFan`, and the swap byte counts all survive a failed sample. A check on value alone (non-nil,
+Both layers are needed because several readers keep their last cache on a failed read: `perFan`
+and the swap byte counts both survive a failed sample. A check on value alone (non-nil,
 non-zero) would show a stale split next to a root row that reads `warming up...`. The decision is made
 inside `breakdownText(for:)`, so no caller can skip it. Absent clauses are omitted, never shown as zero.
 These are the readers' own flags, so the menu and `snapshot` share one validity rule (§ 4.7). Their
@@ -1114,7 +1026,6 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
   "version": 1,
   "keepAwake": {
     "enabled": true,
-    "tint": 0,
     "deadline": 780000000.0
   },
   "settings": {
@@ -1262,11 +1173,11 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 |---|---|
 | Reply | One line on stdout: `{"action":"started","pid":N,"log":"<path>"}` (launcher, detached) · `{"action":"forwarded","pid":N}` · `{"action":"unchanged","pid":N}` (resident, no settings given). No line with `--foreground` — stdout then belongs to the app |
 | Exit | `0` started, forwarded or unchanged · `1` usage error, a refused value, a launch-only flag while resident, or this process's own start time unreadable (nothing started or sent) · `2` resident but no binary to reach it with (launcher) · `3` private between launcher and binary: the forward-only run found nobody left, and the launcher launches instead |
-| Settings vs launch-only | Settings (`--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`, `--battery-threshold`) apply at launch or live. A launch-only flag (`--speed-multiplier`, `--show-all-sources`, `--no-update-check`, `--foreground`) while resident is exit 1 and nothing in the same call is applied — all or nothing, so `forwarded` never reports a half-done request |
-| Environment | Flag over env, on both paths. Only settings that were given are forwarded, never defaults. Launch-only env (`CO_AWAKE_SHOW_ALL`, `CO_AWAKE_UPDATE_CHECK`) is read at launch only |
+| Settings vs launch-only | Settings (`--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`, `--battery-threshold`) apply at launch or live. A launch-only flag (`--no-update-check`, `--foreground`) while resident is exit 1 and nothing in the same call is applied — all or nothing, so `forwarded` never reports a half-done request |
+| Environment | Flag over env, on both paths. Only settings that were given are forwarded, never defaults |
 | `forwarded` means sent | The signal is one-way. The one check only the instance can make — whether this Mac can read the requested source — happens after the reply; a refusal there is a stderr line in the instance's log, and the current source stays |
 
-**Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad window → off, bad threshold → 20%), because its argv may be baked into a login item, and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
+**Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because its argv may be baked into a login item, and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
 
 **A spool, not one shared file.** Each forward writes its own file into `intents/` beside `state.json`, named by its send time in zero-padded nanoseconds (lexical order is send order), under a dot-name and then `rename(2)`'d in. One shared file would need a read-merge-write between concurrent forwarders, and a lock across processes is exactly what a daemon-free path lacks: three concurrent forwards against one merged file lost fields in 5 of 6 measured runs (2026-09-30). The resident takes each file by renaming it out of the spool *before* reading it, since a read followed by a delete loses a file written between the two.
 
@@ -1277,7 +1188,6 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Not covered | Why not | Protected invariant | Reopen when |
 |---|---|---|---|
 | Acknowledgement from the instance | A reply needs a second channel plus a caller-side timeout, or a socket. The only refusal left after sending is source availability, which `snapshot` already answers (the key is absent) | No listener, nothing left behind when a process dies | A caller must act on whether a live change landed, and `status` / `snapshot` cannot tell it |
-| Live `--speed-multiplier` / `--show-all-sources` | Both are menu-toggleable, but forwarding them widens the settings table for no caller that needs it; launch-only keeps one rule | One entry per setting, no partial apply | A script must change either without a restart |
 | A `stop` verb | `status` supplies the pid; the menu's Exit and `kill <pid>` cover it | Subtract before adding | An agent must release the app itself, not only Keep Awake |
 | Two `start`s in the same instant with nothing resident | Both pass the guard and both launch — the same window the guard always had, a few ms between `pgrep` and the new process appearing. Closing it needs a lock held across exec, which the daemon-free path does not have | Guard before compile | Observed in practice |
 | The launcher/binary race (exit 3) under test | Hitting the window on purpose needs a hook that delays the binary between the launcher's `pgrep` and its own probe — a hook that changes behaviour under test | No behaviour-changing test hooks | — |
@@ -1386,11 +1296,9 @@ Comprehensive reference of values defined in `Tuning`:
 | `temperatureCeilingCelsius` | `100.0` | °C | Upper anchor for die temperature speed mapping (0…100 °C) |
 | `networkScaleUnitBytesPerSec` | `0.1` | MiB/s | Log-scale unit anchor for network throughput |
 | `diskScaleUnitBytesPerSec` | `1.0` | MiB/s | Log-scale unit anchor for disk throughput |
-| `aneScaleUnitWatts` | `0.1` | Watts | Log-scale unit anchor for Neural Engine power |
 | `bandwidthScaleUnitGBps` | `10.0` | GB/s | Log-scale unit anchor for DRAM bus bandwidth |
 | `labelRateCeiling` | `999.9` | MiB/s | Log-scale ceiling and reserved label width for network throughput |
 | `labelDiskCeiling` | `9999.0` | MiB/s | Log-scale ceiling and reserved label width for disk throughput |
-| `labelWattCeiling` | `9.9` | Watts | Log-scale ceiling and reserved label width for the `ANE` readout |
 | `labelBandwidthCeiling` | `999.9` | GB/s | Log-scale ceiling and reserved label width for the `BW` readout |
 | `batteryLowThresholdDefault` | `0.20` | Fraction | Default battery release point for Keep Awake (20%) |
 | `batteryCriticalThreshold` | `0.05` | Fraction | Hard safety release floor for Keep Awake (5%) |
@@ -1403,10 +1311,10 @@ Comprehensive reference of values defined in `Tuning`:
 | `labelChartBarCount` | `12` | Count | Number of visible bar slots (and sample history capacity) in status bar trace chart |
 | `labelChartBarWidth` | `2.6` | Points | Width of individual rounded pill bars in status bar trace chart |
 | `keepAwakeDurations` | `1800 / 3600 / 7200 / 14400 / 28800` | Seconds | Timed rows in `Keep Awake For ▸`, listed before `Until turned off` (§ 7.6) |
-| `keepAwakeMaxHours` · `keepAwakeMaxMinutes` | `24` · `59` | h · min | Upper bound of `Custom…` and of `--keep-awake` |
+| `keepAwakeMaxHours` | `24` | h | Upper bound of `--keep-awake` |
 | `batteryThresholdRows` | `0.10 / 0.15 / 0.20 / 0.30` | Fraction | Rows of `Battery Release Threshold ▸` (§ 7.2) |
 | `batteryThresholdOff` | `0.0` | Fraction | `Never`: no threshold release; the 5% floor still applies. CLI accepts `off` / `never` / `none` / `no` / `0` |
-| `batteryThresholdMin` · `batteryThresholdMax` | `0.06` · `1.0` | Fraction | Custom threshold range; the minimum sits above the 5% floor |
+| `batteryThresholdMin` · `batteryThresholdMax` | `0.06` · `1.0` | Fraction | Accepted threshold range; the minimum sits above the 5% floor |
 | `menuSelectionMarkCapHeightFraction` | `0.6` | Cap-height fraction | Size of the selection dot used by every radio group, including the readout rows (§ 6.5) |
 
 `AppInfo.version` (read from root `VERSION` at startup) is the version baseline the update probe compares
@@ -1426,17 +1334,15 @@ The first argument is a verb; omitted, or a flag, means `start`. Settings apply 
 | `build` | — | Verb, no arguments | Compiles if the source is newer, atomic rename, launches nothing; exit 0/1 (§ 2) | launcher only |
 | `--preset <key\|path>` | saved, else `defaultPreset` | Built-in key (see `presets`) or `.gif` path | Setting: the runner animation. Unknown key: cold start falls back to `defaultPreset` with a warning; forward exits 1 (§ 9.1) | binary |
 | `--display <mode>` | `gif` (or saved) | `gif` · `trace` · `value` | Setting: status-bar representation (§ 6) | binary |
-| `--load-source <src>` | `cpu` (or saved) | `cpu` · `memory` · `gpu` · `network` · `disk` · `fan` · `battery` · `temperature` · `ane` · `bandwidth` | Setting: the reader driving the animation (§ 4) | binary |
+| `--load-source <src>` | `cpu` (or saved) | `cpu` · `memory` · `gpu` · `network` · `disk` · `fan` · `battery` · `temperature` · `bandwidth` | Setting: the reader driving the animation (§ 4) | binary |
 | `--keep-awake <dur>` | `off` (or saved window) | `off` · `on` · `<dur>` (`30m`, `2h`, `1h30m`; ≤ 24h) | Setting: sleep prevention until off or until the window expires (§ 7.1) | binary |
 | `--keep-awake-pid <pid>`| off | Running process pid; wins over `--keep-awake` | Setting: sleep prevention bound to that process's lifetime (§ 7.4) | binary |
 | `--battery-threshold <x>`| `20` (or saved) | Whole % (`6`–`100`) or `off`/`0` | Setting: charge where Keep Awake releases on battery; the 5% floor is fixed (§ 7.2) | binary |
-| `--speed-multiplier <x>` | auto-speed | Positive float | Launch-only: fixed playback speed instead of load-driven | binary |
-| `--show-all-sources` | off | Flag | Launch-only: samples every reader even while the menu is closed | binary |
 | `--no-update-check` | off | Flag | Launch-only: no release-tag probe at launch (§ 9.2) | binary |
 | `--foreground` | detached | Flag | Launch-only: stays attached to the shell instead of nohup detach | launcher |
 | `-h` / `--help` | — | Flag, any position | The one help text, generated by the binary; lists no preset | binary (launcher execs it) |
 
-*No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Retired spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word, `CO_AWAKE_PATH`, `CO_AWAKE_LABEL`) are exit 1 with the replacement named.
+*No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
 
 *Retiring a spelling:* a login item's argv lives in two places, the plist on disk and the copy launchd loaded at `bootstrap`. `kickstart` (the self-update relaunch, § 9.2) replays the loaded copy, never the file, so a plist rewritten without a reload changes nothing until logout. A release that starts refusing a spelling therefore has one precondition: on every known install, `launchctl print gui/<uid>/com.binle.coawake` shows argv the new grammar accepts. The file and the running process prove nothing, because a hand-started instance can run new-form argv while launchd still holds the old. Login items move to a new grammar only through `scripts/install-login-item.sh`, which writes the plist via builtin `printf` only when content changes and always pairs the registration with `bootout` + `bootstrap`. The release before the refusal keeps reading the old form, because the new binary has to start from whatever launchd replays.
 
@@ -1452,9 +1358,8 @@ The first argument is a verb; omitted, or a flag, means `start`. Settings apply 
 | `CO_AWAKE_KEEP_AWAKE` | Duration string | `off` | Sets startup Keep Awake hold duration |
 | `CO_AWAKE_KEEP_AWAKE_PID` | Integer PID | unset | Sets process-bound Keep Awake hold |
 | `CO_AWAKE_BATTERY_THRESHOLD`| Percentage string | `20` | Sets battery release threshold |
-| `CO_AWAKE_UPDATE_CHECK` | `0` or `1` | `1` | Toggles launch-time update check |
 | `CO_AWAKE_LOG_FILE` | Path string | `~/Library/Logs/co-awake.log` | Detached execution and restart output log path |
-| `CO_AWAKE_BIN_NAME` | String | `CoAwake` | Binary name override for process matching |
+| `CO_AWAKE_BIN_NAME` | String | `CoAwake` | Launcher → binary plumbing, not a user setting |
 | `CO_AWAKE_FORWARD_ONLY` | `1` | unset | Launcher → binary protocol, not a user setting: forward only, and exit 3 when nobody is resident (§ 8.4) |
 | `CO_AWAKE_EXIT_AFTER` | Seconds (float) | unset | Test hook: cleanly terminates app (exit 0) after duration |
 | `CO_AWAKE_FORCE_UNAVAILABLE` | Comma-separated sources | unset | Test hook: forces named telemetry sources unavailable |
@@ -1465,7 +1370,6 @@ The first argument is a verb; omitted, or a flag, means `start`. Settings apply 
 | `CO_AWAKE_LOG_ASSERTIONS` | `1` | unset | Observability: logs external power assertion telemetry |
 | `CO_AWAKE_LOG_AWAKE` | `1` | unset | Observability: logs sleep inhibition decider states |
 | `CO_AWAKE_LOG_ANIMATION` | `1` | unset | Observability: logs animation loop tick deltas and freeze state |
-| `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS` | `1` | unset | Observability: logs static battery health diagnostics on menu open |
 | `CO_AWAKE_LOG_THERMAL` | `1` | unset | Observability: logs thermal pressure level and display annotation |
 
 ---

@@ -7,7 +7,7 @@
 A small native macOS menu bar app with two audiences. **People** glance at an animated runner whose
 speed tracks system load (or a trace chart, or a live number), and toggle Keep Awake with one click.
 **Programs and agents** run `awake snapshot` and get one line of JSON with the machine's physical vitals
-— DRAM bus bandwidth, memory pressure, die temperature, P/E-core split, GPU, Neural Engine power, fans,
+— DRAM bus bandwidth, memory pressure, die temperature, P/E-core split, GPU, fans,
 battery — read without privileges and without touching the menu bar.
 
 Version is single-sourced in [`VERSION`](VERSION); release history in [`CHANGELOG.md`](CHANGELOG.md).
@@ -100,7 +100,7 @@ The first argument is a command; leave it out and it means `start`:
 
 - **One instance, changed in place.** Settings — `--preset`, `--display`, `--load-source`,
   `--keep-awake`, `--keep-awake-pid`, `--battery-threshold` — sent to a running instance apply live.
-  Launch-only flags (`--speed-multiplier`, `--show-all-sources`, `--no-update-check`, `--foreground`)
+  Launch-only flags (`--no-update-check`, `--foreground`)
   are refused while it runs.
 - **Logs.** A detached or login-item launch writes to `~/Library/Logs/co-awake.log` (override with `CO_AWAKE_LOG_FILE`);
   `--foreground` keeps output in your terminal.
@@ -112,11 +112,10 @@ The first argument is a command; leave it out and it means `start`:
 load (default); `trace` — a 12-slot monochrome sparkline; `value` — a live reading like `CPU 15%` or
 `NET ↓3.4 ↑0.1`. The item's width is fixed per mode, so changing digits never shift the menu bar.
 
-**Ten load sources** (`--load-source`, or click its readout row in the menu) choose what drives the animation:
+**Nine load sources** (`--load-source`, or click its readout row in the menu) choose what drives the animation:
 `cpu` (default, with a P/E-cluster split), `memory` (with swap), `bandwidth` (DRAM bus GB/s — usually
-the ceiling for local model inference), `gpu` (with a Renderer/Tiler split), `network`, `disk`, `fan`,
-`battery` (charge level, with discharge current in `Diagnostics ▸`), `temperature` (hottest die sensor, 0–100 °C), and
-`ane` (Neural Engine watts — the load CPU and GPU can't see). A source this Mac can't read is hidden
+the ceiling for local model inference), `gpu`, `network`, `disk`, `fan`,
+`battery` (charge level, with discharge current in `Diagnostics ▸`), and `temperature` (hottest die sensor, 0–100 °C). A source this Mac can't read is hidden
 and falls back to `cpu`. How each is measured: [ARCHITECTURE § 4](docs/ARCHITECTURE.md#4-hardware-telemetry--scaling-subsystems).
 
 **The dropdown** is a live dashboard of every available reading, plus Keep Awake, appearance, start
@@ -142,17 +141,16 @@ awake --preset /absolute/path/to/your.gif      # or CO_AWAKE_PRESET=/absolute/pa
 ```
 
 The item sizes itself to the GIF's aspect ratio at menu-bar height; width is not configurable.
-`--speed-multiplier 1.2` fixes the speed instead of following load.
 
 ## Read the sensors from a script (`snapshot`)
 
 ```bash
 $ awake snapshot
-{"v":1,"power_source":"ac","memory_pressure":"normal","cpu_pct":12.3,"cpu_p_pct":3.4,"cpu_e_pct":39.5,"cpu_p_cores":12,"cpu_e_cores":4,"mem_pct":34.1,"swap_mibs":0.00,"bw_gbps":28.3,"gpu_pct":33.0,"gpu_rend_pct":33.0,"gpu_tiler_pct":15.0,"net_rx_mibs":0.00,"net_tx_mibs":0.00,"disk_read_mibs":0.00,"disk_write_mibs":0.00,"fan_rpm":[1332,1459],"battery_pct":80.0,"battery_health_pct":100.0,"battery_cycles":118,"temp_c":56.0,"thermal":"nominal","ane_w":0.00}
+{"v":2,"power_source":"ac","memory_pressure":"normal","cpu_pct":12.3,"cpu_p_pct":3.4,"cpu_e_pct":39.5,"cpu_p_cores":12,"cpu_e_cores":4,"mem_pct":34.1,"swap_mibs":0.00,"bw_gbps":28.3,"gpu_pct":33.0,"net_rx_mibs":0.00,"net_tx_mibs":0.00,"disk_read_mibs":0.00,"disk_write_mibs":0.00,"fan_rpm":[1332,1459],"battery_pct":80.0,"battery_health_pct":100.0,"battery_cycles":118,"temp_c":56.0,"thermal":"nominal"}
 $ awake snapshot | jq '{bw_gbps, memory_pressure, thermal}'
 ```
 
-- **Units are in the key name** — `_pct` %, `_mibs` MiB/s, `_gbps` GB/s, `_c` °C, `_w` W, `_a` A;
+- **Units are in the key name** — `_pct` %, `_mibs` MiB/s, `_gbps` GB/s, `_c` °C, `_a` A;
   `fan_rpm` is one entry per fan. `v` is the only key always present; read by key, ignore unknown ones.
 - **An absent key means unknown.** A reading the machine can't give is left out — never `null`, never
   a `0` or a reassuring default. `memory_pressure`, `power_source`, `thermal` and `temp_c` appear only
@@ -221,8 +219,8 @@ default args; to keep or change baked-in args, run `scripts/install-login-item.s
   with its own version — **the only network access it makes**, once per launch, failing silently. A newer
   tag turns the root `Settings` row into `Settings · Update available` and its update row into `Update to vX.Y.Z…`. Applying it is always a deliberate click and confirm:
   `git pull --ff-only` (never `--force`), compile while the app keeps running, then **Restart**. Your
-  Keep Awake window, display mode, battery threshold and tint carry over. Disable the check with
-  `--no-update-check` or `CO_AWAKE_UPDATE_CHECK=0`.
+  Keep Awake window, display mode and battery threshold carry over. Disable the check with
+  `--no-update-check`.
 - **From the shell (GitHub SOP):**
   ```bash
   curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login
@@ -302,9 +300,9 @@ dashboard):
 | :--- | :--- | :--- | :--- | :--- |
 | **Category** | Animated load indicator | Animated load indicator | Animated load indicator | System monitor |
 | **Packaging** | Single Swift file + shell launcher (no Xcode project) | Xcode `.app` | Xcode `.app` | Xcode `.app` |
-| **Load sources** | CPU (with P/E split), memory+swap, DRAM bus bandwidth, GPU (with Renderer/Tiler split), network, disk, fan, battery, die temperature, Neural Engine power | CPU | CPU, GPU, RAM | Full hardware suite |
-| **Unbounded rates (net/disk/bus/ANE) drive the animation** | Yes — stateless logarithmic scaling | — | — | n/a (numeric display) |
-| **In-menu readout** | Live numerics per source, with P/E and Renderer/Tiler splits | Minimal | Numeric dropdown | Full graphs, temps, per-process |
+| **Load sources** | CPU (with P/E split), memory+swap, DRAM bus bandwidth, GPU, network, disk, fan, battery, die temperature | CPU | CPU, GPU, RAM | Full hardware suite |
+| **Unbounded rates (net/disk/bus) drive the animation** | Yes — stateless logarithmic scaling | — | — | n/a (numeric display) |
+| **In-menu readout** | Live numerics per source, with a P/E split | Minimal | Numeric dropdown | Full graphs, temps, per-process |
 | **Battery health / cycle count** | Yes (menu-gated, unprivileged, never polled) | No | No | Yes |
 | **Per-process breakdowns** | No (out of scope by design) | No | No | Yes |
 | **Pauses when hidden; self-throttles under power/thermal pressure; honors Reduce Motion** | Yes | — | — | — |

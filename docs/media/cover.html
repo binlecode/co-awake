@@ -27,15 +27,7 @@
     /* Each tint ships TWO tones, picked per menu-bar appearance (KeepAwakeColor.color(for:)); the
        §mark appearance switch shows both, so keep the pairs together and in sync with Tuning. */
     --teal-bar:#82B3AF;       /* "Dusty Teal" on a dark menu bar (Tuning.keepAwakeBarTealDark) */
-    --sand-bar:#D8C39B;       /* "Sand" on a dark menu bar (Tuning.keepAwakeBarSandDark) */
-    --graphite-bar:#A8AEB5;   /* "Graphite" on a dark menu bar (Tuning.keepAwakeBarGraphiteDark) */
-    --mauve-bar:#B3A6C4;      /* "Mauve" on a dark menu bar (Tuning.keepAwakeBarMauveDark) */
-    --sage-bar:#93B583;       /* "Sage" on a dark menu bar (Tuning.keepAwakeBarSageDark) */
-    --teal-bar-lt:#557F7C;    /* the same five on a LIGHT menu bar (…BarTealLight, etc.) */
-    --sand-bar-lt:#B29A6E;
-    --graphite-bar-lt:#6B717A;
-    --mauve-bar-lt:#7E7191;
-    --sage-bar-lt:#64855A;
+    --teal-bar-lt:#557F7C;    /* the same on a LIGHT menu bar (Tuning.keepAwakeBarTealLight) */
     --teal:#3E7E7B;           /* keep-awake accent for in-page controls, on the light ground */
     --teal-glow:rgba(85,127,124,.42);
 
@@ -303,16 +295,6 @@
   .mk-copy p b{color:var(--fg); font-weight:600}
   .mk-copy p.tight{margin-bottom:20px}
 
-  /* shared control row: the five tints (also the app's on-gesture — see §awake copy) */
-  .swatch-row{display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-bottom:14px;
-    font-family:var(--mono); font-size:10.5px; letter-spacing:.04em; color:var(--fg-soft)}
-  .swatch{display:inline-flex; align-items:center; gap:7px; cursor:pointer; background:var(--surface);
-    border:1px solid var(--hair); border-radius:999px; padding:4px 12px 4px 5px;
-    font-family:var(--mono); font-size:11px; color:var(--fg-soft); transition:color .18s, border-color .18s}
-  .swatch .dot{width:15px; height:15px; border-radius:50%; border:1px solid rgba(0,0,0,.18)}
-  .swatch:hover{color:var(--fg)}
-  .swatch[aria-pressed="true"]{color:var(--fg); border-color:currentColor}
-  .swatch:focus-visible{outline:2px solid var(--fg-soft); outline-offset:2px}
 
   /* appearance switch — which of the tint's two tones is in play */
   .mk-appearance{display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;
@@ -439,7 +421,6 @@
   /* the palette bar, spanning the grid above it */
   .mk-controls{margin-top:24px; padding-top:18px; border-top:1px solid var(--hair);
     display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap}
-  .mk-controls .swatch-row,
   .mk-controls .mk-appearance{margin-bottom:0}
 
   /* ---------- keep awake ---------- */
@@ -520,10 +501,8 @@
   .awake-line.paused{opacity:.22;
     -webkit-mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0);
     mask:linear-gradient(90deg,#000 calc(50% - 1.5px),transparent 0 calc(50% + 1.5px),#000 0)}
-  /* the line's tint is set inline by JS from the selected swatch (5 colors) */
+  /* the line's color is set inline by JS (Dusty Teal, one tone per menu-bar appearance) */
 
-  /* The tint picker itself lives in §mark (.swatch-row / .swatch) — that section owns the
-     indicator's appearance, this one owns the sleep policy. One shared tint drives both stages. */
   .awake-stage .clock{font-variant-numeric:tabular-nums; font-size:12px; opacity:.9; margin-left:8px}
   .awake-stage .caption{font-family:var(--mono); font-size:10.5px; letter-spacing:.06em;
     color:rgba(255,255,255,.6); text-align:center}
@@ -667,8 +646,8 @@
     <p class="eyebrow kicker">Native macOS · Menu bar · Swift + AppKit · CLI-First</p>
     <h1>Something small is <em>running</em> in your&nbsp;menu&nbsp;bar.</h1>
     <p class="lede">A running creature, a 12-bar monochrome sparkline, or a zero-jitter live readout —
-      driven 1:1 by live <b>CPU, memory, DRAM bus bandwidth, GPU, network, disk, fan, battery, die
-      temperature or Neural Engine power</b>, with built-in PID-bound <b>Keep Awake</b> and a one-line
+      driven 1:1 by live <b>CPU, memory, DRAM bus bandwidth, GPU, network, disk, fan, battery or die
+      temperature</b>, with built-in PID-bound <b>Keep Awake</b> and a one-line
       JSON CLI (<span class="mono">awake snapshot</span>) for scripts and agents.</p>
 
     <!-- interactive: load → tempo mapping, the app's whole idea -->
@@ -720,7 +699,7 @@
       <div class="src">
         <div class="top"><span class="mark"><svg viewBox="0 0 24 24" fill="none"><path d="M4 12h4l2-5 4 10 2-5h4" stroke="var(--ember)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
         <div class="name">GPU</div>
-        <div class="desc">Device utilization, read straight from IOAccelerator — and split by pipeline stage on the row, <span class="mono">Renderer 46% · Tiler 19%</span>, out of the dictionary the device figure already came from.</div>
+        <div class="desc">Device utilization from the GPU's own performance-state residency, with IOAccelerator as the fallback on hardware without it.</div>
       </div>
       <div class="src">
         <div class="top"><span class="mark"><svg viewBox="0 0 24 24" fill="none"><path d="M12 20a8 8 0 100-16 8 8 0 000 16z" stroke="var(--lantern)" stroke-width="1.5"/><path d="M4 12h16M12 4c2.5 2 2.5 14 0 16M12 4c-2.5 2-2.5 14 0 16" stroke="var(--lantern)" stroke-width="1.3"/></svg></span></div>
@@ -747,13 +726,8 @@
         <div class="name">Temperature</div>
         <div class="desc">Die temperature — the leading thermal signal, where fan RPM is the lagging one. Hottest core, on an absolute scale. When macOS itself starts throttling, the row says <b>Thermal Throttling</b> rather than counting sensors — the kernel clocking your Mac down, told apart from this app slowing its own animation.</div>
       </div>
-      <div class="src">
-        <div class="top"><span class="mark"><svg viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="2.2" stroke="var(--ember)" stroke-width="1.6"/><circle cx="5" cy="6" r="1.6" stroke="var(--ember)" stroke-width="1.4"/><circle cx="19" cy="6" r="1.6" stroke="var(--ember)" stroke-width="1.4"/><circle cx="5" cy="18" r="1.6" stroke="var(--ember)" stroke-width="1.4"/><circle cx="19" cy="18" r="1.6" stroke="var(--ember)" stroke-width="1.4"/><path d="M6.4 7.2l4 3.4M17.6 7.2l-4 3.4M6.4 16.8l4-3.4M17.6 16.8l-4-3.4" stroke="var(--ember)" stroke-width="1.3" stroke-linecap="round"/></svg></span></div>
-        <div class="name">Neural Engine</div>
-        <div class="desc">ANE power draw in <b>watts</b>, subscribed off the SoC's own energy model — the one rail that moves while a model runs on the neural engine and every other reader stays flat.</div>
-      </div>
     </div>
-    <p class="heroBar cap">Unbounded rates (network / disk / bus / ANE) map across a stateless logarithmic scale. Every reader is unprivileged — the app only ever <b>reads</b> load, never adds to it.</p>
+    <p class="heroBar cap">Unbounded rates (network / disk / bus) map across a stateless logarithmic scale. Every reader is unprivileged — the app only ever <b>reads</b> load, never adds to it.</p>
   </section>
 
   <section id="readout">
@@ -798,7 +772,6 @@
           <div class="drow" data-metric="FAN 45%" data-pct="45"><span class="k">&nbsp;&nbsp;Fan</span><span class="v">2160 RPM</span></div>
           <div class="drow" data-metric="BAT 80%" data-pct="80"><span class="k">&nbsp;&nbsp;Battery</span><span class="v">80%</span></div>
           <div class="drow" data-metric="TMP  56°" data-pct="56"><span class="k">&nbsp;&nbsp;Temperature</span><span class="v">56 °C</span></div>
-          <div class="drow" data-metric="ANE 1.4W" data-pct="58"><span class="k">&nbsp;&nbsp;ANE</span><span class="v">1.40 W</span></div>
           <div class="drow" data-metric="BW 58.3 GB/s" data-pct="43"><span class="k">&nbsp;&nbsp;Memory Bandwidth</span><span class="v">58.3 GB/s</span></div>
           <div class="dsep"></div>
           <div class="drow drow-sub"><span class="k">● Runner GIF</span><span class="v">▸</span></div>
@@ -937,27 +910,7 @@
       </div>
     </div>
 
-    <!-- Full width, below the grid: five tints × two tones is 7 controls, which wrap badly in a
-         half-width column, and spanning the page lets the palette read as one row. -->
     <div class="mk-controls">
-      <div class="swatch-row" aria-label="Track-line tint (the Keep Awake submenu's radio group)">
-        <span>tint:</span>
-        <button class="swatch" type="button" data-color="teal" aria-pressed="true">
-          <span class="dot" style="background:var(--teal-bar)"></span> Dusty Teal
-        </button>
-        <button class="swatch" type="button" data-color="sand" aria-pressed="false">
-          <span class="dot" style="background:var(--sand-bar)"></span> Sand
-        </button>
-        <button class="swatch" type="button" data-color="graphite" aria-pressed="false">
-          <span class="dot" style="background:var(--graphite-bar)"></span> Graphite
-        </button>
-        <button class="swatch" type="button" data-color="mauve" aria-pressed="false">
-          <span class="dot" style="background:var(--mauve-bar)"></span> Mauve
-        </button>
-        <button class="swatch" type="button" data-color="sage" aria-pressed="false">
-          <span class="dot" style="background:var(--sage-bar)"></span> Sage
-        </button>
-      </div>
       <div class="mk-appearance" aria-label="Menu bar appearance">
         <span>menu bar:</span>
         <button class="app-btn" type="button" data-appearance="dark" aria-pressed="true">dark</button>
@@ -998,8 +951,7 @@
             hidden</b> behind the notch, in overflow, or on another Space.</li>
           <li>The menu's <b>first row is the switch</b> — <span class="mono">Start Keep Awake</span>, or
             <span class="mono">Stop Keep Awake · 29:58 left</span> while it runs — the same toggle as
-            ⌥-click. Durations live under <span class="mono">Keep Awake For</span>, and the tint you pick
-            under <span class="mono">Indicator Bar Tint</span> becomes
+            ⌥-click. Durations live under <span class="mono">Keep Awake For</span>, and a hold shows as
             <a href="#mark">the mark under the icon and on the label</a>.</li>
           <li><b>And it tells you when something <i>else</i> is holding your Mac awake.</b> Right under <span class="mono">Keep Awake For</span>, at the top of the menu,
             the machine-state row answers the real question — <span class="mono">Mac held awake — caffeinate · until
@@ -1116,7 +1068,7 @@
 
 <span class="c"># ask the hardware once, as JSON — power source, kernel pressure, topology, bus bandwidth</span>
 <span class="p">awake</span> snapshot
-<span class="c"># {"v":1,"power_source":"ac","memory_pressure":"normal","cpu_pct":12.3,"cpu_p_cores":12,…,"ane_w":0.00}</span>
+<span class="c"># {"v":2,"power_source":"ac","memory_pressure":"normal","cpu_pct":12.3,"cpu_p_cores":12,…}</span>
 
 <span class="c"># ask about the app instead — is one resident, is it holding the Mac awake</span>
 <span class="p">awake</span> status
@@ -1210,19 +1162,13 @@
   var awState=document.getElementById('awakeState');
   var awCaption=document.getElementById('awakeCaption');
   var conds=document.querySelectorAll('.awake-conditions .cond');
-  // One tint, page-wide: the picker lives in §mark but the §awake stage's line reads the same value.
-  var swatches=document.querySelectorAll('.swatch[data-color]');
   var enabled=false;
   var color='teal';
-  // Both tones + a glow per tint — mirrors KeepAwakeColor.color(for:) / Tuning.keepAwakeBar*.
+  // Both tones + a glow per tint — mirrors Tuning.keepAwakeBarTeal*.
   // `c` is the dark-menu-bar tone, `lt` the light one; every bar mock on the page is dark except
   // §mark's, which switches so both tones are visible.
   var BAR={
-    teal:{c:'#82B3AF',lt:'#557F7C',g:'rgba(130,179,175,.5)',n:'Dusty Teal'},
-    sand:{c:'#D8C39B',lt:'#B29A6E',g:'rgba(216,195,155,.55)',n:'Sand'},
-    graphite:{c:'#A8AEB5',lt:'#6B717A',g:'rgba(168,174,181,.5)',n:'Graphite'},
-    mauve:{c:'#B3A6C4',lt:'#7E7191',g:'rgba(179,166,196,.5)',n:'Mauve'},
-    sage:{c:'#93B583',lt:'#64855A',g:'rgba(147,181,131,.5)',n:'Sage'}
+    teal:{c:'#82B3AF',lt:'#557F7C',g:'rgba(130,179,175,.5)',n:'Dusty Teal'}
   };
   var active={battery:false,thermal:false,foreign:false};
   var reasons={battery:'battery ≤ 20%',thermal:'serious thermal'};
@@ -1330,17 +1276,6 @@
       active[c]=!active[c];
       this.setAttribute('aria-pressed',active[c]?'true':'false');
       renderAwake();
-    });
-  }
-  for(var s=0;s<swatches.length;s++){
-    swatches[s].addEventListener('click',function(){
-      color=this.getAttribute('data-color');
-      // Sync every swatch on the page, not just this row — the tint is one piece of state.
-      for(var k=0;k<swatches.length;k++){
-        swatches[k].setAttribute('aria-pressed',
-          swatches[k].getAttribute('data-color')===color?'true':'false');
-      }
-      renderAwake(); renderMark();
     });
   }
   syncDurButtons();

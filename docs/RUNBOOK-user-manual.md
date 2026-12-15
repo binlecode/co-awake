@@ -99,8 +99,6 @@
    |     thermal      内核热压力等级
    |     fan_rpm      每个风扇一项 (RPM)
    |     cpu_p_pct / cpu_e_pct          性能核 / 能效核
-   |     gpu_rend_pct / gpu_tiler_pct   GPU 两段管线
-   |     ane_w                          神经引擎功耗 (W)
    |     swap_mibs / disk_*_mibs        换页与磁盘吞吐
    |
    +-- 第 2 步：进程归因 (POSIX 工具，不归 co-awake)
@@ -114,12 +112,11 @@
 #### 实操对话示例：
 > **你**：「*电脑怎么这么烫？风扇在转吗？哪个东西吃满了？*」
 >
-> **Agent**（`snapshot` 读到 `"temp_c":92.0,"thermal":"serious","fan_rpm":[4800,5100],"cpu_p_pct":97.0,"cpu_e_pct":40.0,"gpu_pct":8.0,"ane_w":0.00`；再执行 `ps -Ao pid,pcpu,comm -r | head`）：
-> 「*是 CPU 性能核被打满导致的：性能核 97%，芯片最热处 92 °C，内核热压力已到 `serious`（意味着系统已经在降频），两个风扇都在 4800–5100 RPM。GPU 和神经引擎都很闲。按进程看，`swift-frontend`（PID 41293）占了 780% CPU，是一次并发编译。等它编完会自己降下来；急用的话可以降低编译并发数。*」
+> **Agent**（`snapshot` 读到 `"temp_c":92.0,"thermal":"serious","fan_rpm":[4800,5100],"cpu_p_pct":97.0,"cpu_e_pct":40.0,"gpu_pct":8.0`；再执行 `ps -Ao pid,pcpu,comm -r | head`）：
+> 「*是 CPU 性能核被打满导致的：性能核 97%，芯片最热处 92 °C，内核热压力已到 `serious`（意味着系统已经在降频），两个风扇都在 4800–5100 RPM。GPU 很闲。按进程看，`swift-frontend`（PID 41293）占了 780% CPU，是一次并发编译。等它编完会自己降下来；急用的话可以降低编译并发数。*」
 
 #### 关键交互点：
 - **`thermal` 比温度数字更有决策价值**：温度高不等于在降频；`serious` / `critical` 才说明内核已经动手。Apple Silicon 不公开频率上限，所以 co-awake 不编造「降频百分比」。
-- **神经引擎是隐身负载**：Apple Intelligence、CoreML、Vision 等跑在 NPU 上时，CPU 和 GPU 都很闲，只有 `ane_w` 会显示几瓦功耗。
 - **性能核 / 能效核要分开看**：总 CPU 35% 可能是 4 个能效核跑满，也可能是 4 个性能核跑满，是两种完全不同的机器状态。
 - **为什么不内置进程排行**：遍历进程表本身就吃 CPU（观察者变成负载），且 `ps` / `top` / 活动监视器已经做得很好。整机读数归 co-awake，进程归因归 `ps`（见 ARCHITECTURE §4.10）。
 
@@ -173,7 +170,7 @@
 
 **动图预设**：黑 / 白骏马（默认白马 `horse-white`）、千寻散步（彩色 / 白 / 黑）、龙猫（单只 / 一群，彩色 / 白 / 黑）。`awake presets` 列出全部 key；也可以指定任意 GIF 的绝对路径。
 
-**驱动源（谁决定跑速）**：`cpu`（默认）、`memory`、`bandwidth`、`gpu`、`network`、`disk`、`fan`、`battery`、`temperature`、`ane`。本机读不到的源自动隐藏，指定了也会回落到 `cpu`。
+**驱动源（谁决定跑速）**：`cpu`（默认）、`memory`、`bandwidth`、`gpu`、`network`、`disk`、`fan`、`battery`、`temperature`。本机读不到的源自动隐藏，指定了也会回落到 `cpu`。
 
 #### 实操对话示例：
 > **你**：「*状态栏换成黑色龙猫，跟着内存总线带宽跑。*」
@@ -186,10 +183,10 @@
 
 #### 关键交互点：
 - **同一条命令，运行中即热切换**：`--preset`、`--display`、`--load-source`、`--keep-awake`、`--keep-awake-pid`、`--battery-threshold` 对已运行的实例直接生效，返回 `{"action":"forwarded",...}`；设置没变则返回 `unchanged`。
-- **只在启动时有效的旗标会被拒绝**：`--speed-multiplier`、`--show-all-sources`、`--no-update-check`、`--foreground` 在实例运行时报错退出（exit 1），不会被静默忽略。
+- **只在启动时有效的旗标会被拒绝**：`--no-update-check`、`--foreground` 在实例运行时报错退出（exit 1），不会被静默忽略。
 - **菜单里也能点**：`Settings ▸ Display Mode ▸`（形态）、`Settings ▸ Runner Preset ▸`（动图，任何形态下都可选，选了自动切回动图）；**驱动源直接点读数行**（带圆点的那行就是当前驱动源）。
 - **宽度不可配置**：状态栏宽度由 GIF 宽高比自动决定，读数变化时不会左右抖动。
-- **加自己的预设**：放 GIF 到 `gifs/`，在 `gifs/presets.json` 加一项，无需改代码（流程见 `AGENTS.md`）。
+- **加自己的预设**：放 GIF 到 `gifs/`，在 `gifs/presets.json` 加一项，无需改代码（流程见 `README.md` 的 Built-in presets）。
 
 ---
 
@@ -215,22 +212,20 @@
   Start Keep Awake                         <- 首行：一键开关（= Option-click）
     (开启后变为 Stop Keep Awake · 29:58 left / · until claude (41293) exits / · paused)
   Keep Awake For  >  30 minutes / 1 hour / 2 hours / 4 hours / 8 hours
-                     Until turned off / Until a process exits… / Custom…
+                     Until turned off / Until a process exits…
                      (倒计时与结束钟点，或暂停原因；仅在需要时出现)
-                     Battery Release Threshold: 20%  >  10% / 15% / 20% / 30% / Never / Custom…
+                     Battery Release Threshold: 20%  >  10% / 15% / 20% / 30% / Never
   Mac held awake — <谁> / Idle sleep held… / Nothing holding sleep   <- 整机此刻是否被持有、被谁持有（只读）
       <进程> (display) / <进程> (idle ×2) …   <- 每个持有睡眠断言的其他进程一行，不设上限；持显示者在前，其余按字母
   ----------------------------------------
   * CPU: 12%                               <- 每个可用读数源一行，只显示主值；点哪行哪行驱动动画
     Memory: 64%                               * 圆点 = 当前驱动源；本机读不到的源自动隐藏
     ...                                       悬停读数行看拆分（P/E 核、各风扇、电池健康度等）
-    ANE: 0.31 W
     -> Slowing animation — <原因>         <- 仅在自限流时出现（热 / 低电量模式 / 内存压力）
   ----------------------------------------
   * Runner GIF  >  （全部动图预设）         <- 显示形态三选一
     Trace Chart
     Live Value
-    Indicator Bar Tint  >  Dusty Teal / Sand / Graphite / Mauve / Sage   <- 仅彩色动图时出现
   ----------------------------------------
   * Start at Login
     Check for Updates… / Update to vX.Y.Z…
@@ -279,9 +274,9 @@
 | `thermal` | `nominal` · `fair` · `serious` · `critical` | 系统报了一个本版本不认识的等级（表明系统热压力，`serious`/`critical` 提示可能正在热降频） | 无降频 |
 
 **其他缺键规律**：
-- **成对出现，要么都有要么都没有**：`cpu_p_pct`/`cpu_e_pct`、`cpu_p_cores`/`cpu_e_cores`、`gpu_rend_pct`/`gpu_tiler_pct`、`battery_health_pct`/`battery_cycles`。
+- **成对出现，要么都有要么都没有**：`cpu_p_pct`/`cpu_e_pct`、`cpu_p_cores`/`cpu_e_cores`、`battery_health_pct`/`battery_cycles`。
 - **硬件不存在**：台式机无 `battery_*`，无风扇机型（如 MacBook Air）无 `fan_rpm`。
-- **`0` 是真实读数**：`ane_w: 0.00` 表示神经引擎断电空闲，`swap_mibs: 0.00` 表示没在换页 —— 这些都是测出来的 0，不是占位。
+- **`0` 是真实读数**：`swap_mibs: 0.00` 表示没在换页 —— 这些都是测出来的 0，不是占位。
 - **按键名读取**：`v` 是唯一必有字段（契约版本）；以后可能新增字段，消费方应忽略不认识的键。
 
 **单位从键名后缀读**：`_pct` 百分比 · `_mibs` MiB/s · `_gbps` GB/s · `_c` 摄氏度 · `_w` 瓦 · `_a` 安培 · `fan_rpm` 每风扇一项的转速列表。完整字段表与每个键的读数来源见 [ARCHITECTURE §4.7](ARCHITECTURE.md#47-telemetry-core--the-snapshot-command)。
@@ -314,7 +309,7 @@ caffeinate -i -w "$PID"                                                # Agent �
 
 **设置旗标**（启动时或对运行中实例都有效）：`--preset`、`--display`、`--load-source`、`--keep-awake`（`off` / `on` / 带单位的时长如 `30m`、`1h30m`，最长 24h；初次启动时传入非法或裸数字会发出警告并以 Keep Awake 关闭状态启动，转发给运行中实例时则严格报错拒绝）、`--keep-awake-pid`、`--battery-threshold`（整数百分比 6–100 或 `off`）。每个旗标都有对应环境变量 `CO_AWAKE_<FLAG>`，旗标优先。
 
-**仅启动时有效**：`--speed-multiplier`、`--show-all-sources`、`--no-update-check`、`--foreground`。
+**仅启动时有效**：`--no-update-check`、`--foreground`。
 
 ---
 
