@@ -404,7 +404,7 @@ private enum Tuning {
 
     static let loadSampleInterval: TimeInterval = 2.0
     // Delta window between the two samples the `snapshot` takes. The rate readers (network,
-    // disk, swap, battery current, ANE) are counter deltas and have no value at a single instant, so
+    // disk, swap, battery current) are counter deltas and have no value at a single instant, so
     // a snapshot has to span one. Long enough for a counter to move on an idle machine, short enough
     // that a script can call this between other work — it is what the snapshot's whole latency is.
     static let snapshotWindow: TimeInterval = 0.2
@@ -427,14 +427,13 @@ private enum Tuning {
     static let bytesPerMiB: Double = 1_048_576
     static let bytesPerGiB: Double = 1_073_741_824
     static let milliampsPerAmp: Double = 1000
-    // Stateless logarithmic scale units for unbounded rate signals (network, disk, ANE, DRAM bus).
-    // Paired with the label ceilings below (`labelRateCeiling`, `labelDiskCeiling`, `labelWattCeiling`,
+    // Stateless logarithmic scale units for unbounded rate signals (network, disk, DRAM bus).
+    // Paired with the label ceilings below (`labelRateCeiling`, `labelDiskCeiling`,
     // `labelBandwidthCeiling`), `logScale` maps [0, ceiling] monotonically to [0, 1] via
     // log10(1 + value/unit) / log10(1 + ceiling/unit): 0 maps to 0, each decade above `unit` adds an
     // equal visual band, and a given physical rate always produces the exact same bar height and speed.
     static let networkScaleUnitBytesPerSec: Double = 0.1 * bytesPerMiB
     static let diskScaleUnitBytesPerSec: Double = 1.0 * bytesPerMiB
-    static let aneScaleUnitWatts: Double = 0.1
     static let bandwidthScaleUnitGBps: Double = 10.0
 
     static func logScale(_ value: Double, unit: Double, ceiling: Double) -> Double {
@@ -479,7 +478,6 @@ private enum Tuning {
     // at all times.
     static let labelRateCeiling = 999.9    // network, one decimal
     static let labelDiskCeiling = 9999.0   // disk, whole MB/s
-    static let labelWattCeiling = 9.9      // Neural Engine, one decimal
     static let labelBandwidthCeiling = 999.9  // DRAM bus, one decimal
     // Slack between the text and the slot's content box, on top of the ~16pt of chrome AppKit adds to
     // every status item window regardless. 4pt because that is what AppKit's own variableLength sizing
@@ -841,10 +839,6 @@ private enum LoadSource: Int, CaseIterable {
     // state" line reads as the same thing when it is not — one is a die reading, the other is the OS's
     // own pressure verdict.
     case temperature = 7
-    // "ANE", not "Neural Engine": menuTitle is also what the menu-bar label abbreviates to three
-    // characters, and "NEU" names nothing. Apple's own acronym sits fine next to CPU and GPU, and the
-    // --help text spells it out for anyone meeting it for the first time.
-    case ane = 8
     // "Memory Bandwidth" in the menu, because "Bandwidth" one row under "Network" reads as a network
     // figure. The CLI keyword stays the short `bandwidth`: there is only one bus here to mean.
     case bandwidth = 9
@@ -859,7 +853,6 @@ private enum LoadSource: Int, CaseIterable {
         case .fan: return "fan"
         case .battery: return "battery"
         case .temperature: return "temperature"
-        case .ane: return "ane"
         case .bandwidth: return "bandwidth"
         }
     }
@@ -874,7 +867,6 @@ private enum LoadSource: Int, CaseIterable {
         case .fan: return "Fan"
         case .battery: return "Battery"
         case .temperature: return "Temperature"
-        case .ane: return "ANE"
         case .bandwidth: return "Memory Bandwidth"
         }
     }
@@ -1316,10 +1308,6 @@ private struct Config {
                 presetArg = raw
             case "--display":
                 guard let raw = value(for: arg, expected: "gif, trace, or value") else { return nil }
-                guard DisplayMode.parse(raw) != nil else {
-                    fputs("Invalid value for --display \"\(raw)\". Expected gif, trace, or value.\n", stderr)
-                    return nil
-                }
                 displayArg = raw
             case "--load-source":
                 guard let raw = value(for: arg, expected: "one of: \(LoadSource.allCases.map(\.key).joined(separator: ", "))") else { return nil }
@@ -2113,19 +2101,13 @@ private final class MemoryLoadMonitor {
 }
 
 // GPU utilization via unprivileged IOReport residency ("GPU Stats" / "GPU Performance States" / "GPUPH")
-// on Apple Silicon, with IOAccelerator's PerformanceStatistics dictionary providing the Renderer/Tiler
-// pipeline split and serving as the primary device fallback on hardware without GPUPH (e.g. Intel Macs).
+// on Apple Silicon, with IOAccelerator's PerformanceStatistics dictionary as the device fallback on
+// hardware without GPUPH (e.g. Intel Macs).
 // Using GPUPH residency deltas over the sampling window avoids the instantaneous sub-millisecond spikes
 // of IOAccelerator's "Device Utilization %" point register, matching btop / powermetrics.
 @MainActor
 private final class GPULoadMonitor {
     private(set) var currentUtilization: Double = 0
-    // The two pipeline halves behind the device figure, from the same dictionary and the same
-    // accelerator: Renderer is shading and compute work, Tiler is the geometry/binning stage a
-    // tile-based GPU runs ahead of it. nil — never 0 — on a driver that publishes the device figure
-    // without them; a 0 here is a real reading and means that half was idle.
-    private(set) var currentRendererUtilization: Double?
-    private(set) var currentTilerUtilization: Double?
     private(set) var hasSample = false
     // Availability probed once and cached: a machine with no readable accelerator disables the source.
     private var availabilityChecked = false
@@ -2141,8 +2123,6 @@ private final class GPULoadMonitor {
 
     private struct Reading {
         var device: Double
-        var renderer: Double?
-        var tiler: Double?
     }
 
     var isAvailable: Bool {
@@ -2160,15 +2140,10 @@ private final class GPULoadMonitor {
                   let delta = subscription.delta(from: previous, to: sample),
                   let activeFraction = Self.activeFraction(in: delta, client: subscription.client) else {
                 currentUtilization = 0
-                currentRendererUtilization = nil
-                currentTilerUtilization = nil
                 hasSample = false
                 return nil
             }
-            let accel = readUtilization()
             currentUtilization = activeFraction
-            currentRendererUtilization = accel?.renderer
-            currentTilerUtilization = accel?.tiler
             hasSample = true
             return activeFraction
         }
@@ -2178,8 +2153,6 @@ private final class GPULoadMonitor {
             return nil
         }
         currentUtilization = reading.device
-        currentRendererUtilization = reading.renderer
-        currentTilerUtilization = reading.tiler
         hasSample = true
         return reading.device
     }
@@ -2244,13 +2217,7 @@ private final class GPULoadMonitor {
             // than counted as an idle one, which would drag the max down on a machine that has both.
             guard let stats = prop.takeRetainedValue() as? [String: Any],
                   let pct = (stats["Device Utilization %"] as? NSNumber)?.doubleValue else { continue }
-            let reading = Reading(
-                device: Self.fraction(pct),
-                // Taken from the WINNING entry, not maxed independently: the three figures describe
-                // one accelerator's pipeline, and mixing two GPUs' halves would describe neither.
-                renderer: (stats["Renderer Utilization %"] as? NSNumber).map { Self.fraction($0.doubleValue) },
-                tiler: (stats["Tiler Utilization %"] as? NSNumber).map { Self.fraction($0.doubleValue) }
-            )
+            let reading = Reading(device: Self.fraction(pct))
             if reading.device >= (best?.device ?? -1) { best = reading }
         }
         return best
@@ -3102,7 +3069,7 @@ enum BatteryDiagnosticsReader {
 // Unlike every other reader here, IOReport is a STATEFUL DELTA API rather than a point read: a
 // subscription is opened over a channel group for the life of the process, and a reading is the
 // difference between two samples. Both shapes of channel come through the same delta — a SIMPLE
-// channel carries one accumulated integer (the ANE's millijoules), a STATE channel carries a
+// channel carries one accumulated integer (an accumulated energy counter), a STATE channel carries a
 // residency histogram (the bus's time-per-bandwidth-bucket).
 @MainActor
 private final class IOReportClient {
@@ -3262,92 +3229,6 @@ private final class IOReportSubscription {
     }
 }
 
-// Apple Neural Engine power as a 0…1 load — the one reader that can answer "is the NPU busy?".
-// Neither CPU nor GPU can: on-device inference (Apple Intelligence, CoreML, MLX's ANE backend,
-// Vision) runs on the Neural Engine while both of those sit near idle, so every other source here
-// reports a quiet machine while it is working hard. Measured on an M4 Max: a hard 0 W while the NPU
-// is power-gated, 0.24–0.32 W under Vision text recognition, and 1.4–3.7 W under image-featureprint,
-// saliency, and body-pose inference.
-//
-// The ANE channel accumulates ENERGY (millijoules), so power is ΔE/Δt — a counter-delta source with
-// a one-tick warm-up, structurally the same as Disk and Network. Sleep needs no special case:
-// `elapsed` comes from systemUptime, which does not advance while the machine is asleep, and neither
-// does the energy counter.
-@MainActor
-private final class ANELoadMonitor {
-    private(set) var currentWatts: Double = 0
-    private(set) var currentLoad: Double = 0
-    private(set) var hasSample = false
-    private var probed = false
-    private var subscription: IOReportSubscription?
-    private var previousSample: CFDictionary?
-
-    // The "Energy Model" group's channel name for the Neural Engine rail.
-    private static let channelName = "ANE"
-    private static let energyGroup = "Energy Model"
-
-    var isAvailable: Bool { ensureSubscribed() != nil }
-
-    func sampleUsage(elapsed: Double?) -> Double? {
-        guard let subscription = ensureSubscribed(), let sample = subscription.sample() else {
-            hasSample = false
-            return nil
-        }
-        // Advance the baseline on every path, including the ones that produce no reading — a skipped
-        // tick must not make the next delta span two intervals.
-        defer { previousSample = sample }
-        guard let elapsed, elapsed > 0, let previous = previousSample,
-              let delta = subscription.delta(from: previous, to: sample),
-              let watts = Self.watts(in: delta, elapsed: elapsed, client: subscription.client) else {
-            currentWatts = 0
-            hasSample = false
-            return nil
-        }
-        currentWatts = watts
-        hasSample = true
-        currentLoad = Tuning.logScale(
-            watts,
-            unit: Tuning.aneScaleUnitWatts,
-            ceiling: Tuning.labelWattCeiling
-        )
-        return currentLoad
-    }
-
-    private func ensureSubscribed() -> IOReportSubscription? {
-        if !probed {
-            probed = true
-            // The group cannot be narrowed by subgroup — every energy row reports an empty one — so
-            // the single ANE row is picked out by name.
-            subscription = IOReportClient.shared?.subscribe(group: Self.energyGroup) { $0 == Self.channelName }
-        }
-        return subscription
-    }
-
-    // Pull the ANE row out of a delta and turn its accumulated energy into watts. nil — never a
-    // fabricated 0 — when the row or its unit is not what this reader knows how to read; a genuine
-    // 0 is a real reading here, because the NPU is fully power-gated when idle.
-    private static func watts(in delta: CFDictionary, elapsed: Double, client: IOReportClient) -> Double? {
-        guard let rows = client.rows(in: delta) else { return nil }
-        for row in rows where client.name(of: row) == channelName {
-            guard let joules = joules(client.integerValue(of: row), unit: client.unit(of: row)) else { return nil }
-            return max(joules / elapsed, 0)
-        }
-        return nil
-    }
-
-    // One sample mixes units across rails — on an M4 Max most report mJ and the GPU's own row nJ — so
-    // the unit label is read from the row every time rather than assumed once.
-    private static func joules(_ raw: Int64, unit: String) -> Double? {
-        switch unit.lowercased() {
-        case "j": return Double(raw)
-        case "mj": return Double(raw) * 1e-3
-        case "uj", "\u{b5}j": return Double(raw) * 1e-6
-        case "nj": return Double(raw) * 1e-9
-        default: return nil
-        }
-    }
-}
-
 // DRAM bus bandwidth as a 0…1 load — the ceiling a local model actually runs into. The memory reader
 // next to it measures CAPACITY and PAGING, which is a different machine state entirely: during
 // inference a Mac can sit at 40% RAM with the bus saturated, and nothing else here would show it.
@@ -3356,7 +3237,7 @@ private final class ANELoadMonitor {
 //
 // The reading is a residency histogram, not a counter. The memory controller publishes time spent in
 // each bandwidth bucket, so the rate falls out of a weighted mean of the buckets and is ALREADY
-// GB/s — it is not divided by the sample interval the way the ANE's joules are. Two samples are
+// GB/s — it is not divided by the sample interval. Two samples are
 // still needed (the histogram is differenced), so this warms up one tick like every other delta
 // source.
 @MainActor
@@ -3469,7 +3350,7 @@ private final class BandwidthLoadMonitor {
 // `v` is the contract version and the only field always present. Adding a field is not a version
 // bump; removing one or changing what it means is.
 private struct TelemetrySnapshot {
-    static let version = 1
+    static let version = 2
 
     var powerSource: String?
     var memoryPressure: String?
@@ -3482,8 +3363,6 @@ private struct TelemetrySnapshot {
     var swapMiBPerSec: Double?
     var bandwidthGBPerSec: Double?
     var gpuPercent: Double?
-    var gpuRendererPercent: Double?
-    var gpuTilerPercent: Double?
     var netRxMiBPerSec: Double?
     var netTxMiBPerSec: Double?
     var diskReadMiBPerSec: Double?
@@ -3495,7 +3374,6 @@ private struct TelemetrySnapshot {
     var batteryCycles: Int?
     var temperatureCelsius: Double?
     var thermal: KernelThermalPressure?
-    var aneWatts: Double?
 
     // Hand-rolled rather than JSONEncoder, because the contract is one line with a fixed key order
     // and a fixed precision per unit, and an encoder gives neither: Codable's dictionary ordering is
@@ -3527,8 +3405,6 @@ private struct TelemetrySnapshot {
         add("swap_mibs", swapMiBPerSec, decimals: 2)
         add("bw_gbps", bandwidthGBPerSec, decimals: 1)
         add("gpu_pct", gpuPercent, decimals: 1)
-        add("gpu_rend_pct", gpuRendererPercent, decimals: 1)
-        add("gpu_tiler_pct", gpuTilerPercent, decimals: 1)
         add("net_rx_mibs", netRxMiBPerSec, decimals: 2)
         add("net_tx_mibs", netTxMiBPerSec, decimals: 2)
         add("disk_read_mibs", diskReadMiBPerSec, decimals: 2)
@@ -3542,7 +3418,6 @@ private struct TelemetrySnapshot {
         addInt("battery_cycles", batteryCycles)
         add("temp_c", temperatureCelsius, decimals: 1)
         addString("thermal", thermal?.rawValue)
-        add("ane_w", aneWatts, decimals: 2)
         return "{" + fields.joined(separator: ",") + "}\n"
     }
 }
@@ -3565,7 +3440,6 @@ private final class TelemetryCore {
     let fanMonitor = FanLoadMonitor()
     let batteryMonitor = BatteryLoadMonitor()
     let temperatureMonitor = TemperatureLoadMonitor()
-    let aneMonitor = ANELoadMonitor()
     let bandwidthMonitor = BandwidthLoadMonitor()
 
     // Sample one specific reader, returning its 0…1 driving fraction. Used by the active-source read,
@@ -3582,7 +3456,6 @@ private final class TelemetryCore {
         case .fan: return fanMonitor.sampleUsage()
         case .battery: return batteryMonitor.sampleUsage()
         case .temperature: return temperatureMonitor.sampleUsage()
-        case .ane: return aneMonitor.sampleUsage(elapsed: elapsed)
         case .bandwidth: return bandwidthMonitor.sampleUsage(elapsed: elapsed)
         }
     }
@@ -3604,7 +3477,6 @@ private final class TelemetryCore {
         case .fan: return fanMonitor.isAvailable
         case .battery: return batteryMonitor.isAvailable
         case .temperature: return temperatureMonitor.isAvailable
-        case .ane: return aneMonitor.isAvailable
         case .bandwidth: return bandwidthMonitor.isAvailable
         }
     }
@@ -3620,7 +3492,6 @@ private final class TelemetryCore {
         case .fan: return fanMonitor.hasSample
         case .battery: return batteryMonitor.hasSample
         case .temperature: return temperatureMonitor.hasSample
-        case .ane: return aneMonitor.hasSample
         case .bandwidth: return bandwidthMonitor.hasSample
         }
     }
@@ -3636,7 +3507,6 @@ private final class TelemetryCore {
         case .fan: return fanMonitor.currentUtilization
         case .battery: return batteryMonitor.currentChargeFraction
         case .temperature: return temperatureMonitor.currentLoad
-        case .ane: return aneMonitor.currentLoad
         case .bandwidth: return bandwidthMonitor.currentLoad
         }
     }
@@ -3691,8 +3561,6 @@ private final class TelemetryCore {
         }
         if gpuMonitor.hasSample {
             snap.gpuPercent = gpuMonitor.currentUtilization * Tuning.percentScale
-            snap.gpuRendererPercent = gpuMonitor.currentRendererUtilization.map { $0 * Tuning.percentScale }
-            snap.gpuTilerPercent = gpuMonitor.currentTilerUtilization.map { $0 * Tuning.percentScale }
         }
         if networkMonitor.hasSample {
             snap.netRxMiBPerSec = networkMonitor.currentInboundBytesPerSec / Tuning.bytesPerMiB
@@ -3721,7 +3589,6 @@ private final class TelemetryCore {
         if temperatureMonitor.hasSample, !temperatureMonitor.perSensor.isEmpty {
             snap.temperatureCelsius = temperatureMonitor.currentCelsius
         }
-        if aneMonitor.hasSample { snap.aneWatts = aneMonitor.currentWatts }
         if bandwidthMonitor.hasSample { snap.bandwidthGBPerSec = bandwidthMonitor.currentGigabytesPerSec }
         return snap
     }
@@ -4749,10 +4616,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // must never animate a few frames before the first sync.
         syncGameLoopRunning()
         refreshMenuMetrics()
-        // One shot, and only under the hook: the menu-open read (§ 4.6) is the only other caller, and a
-        // headless QA run never opens a menu. Deliberately not on the 2s sample tick — the reader's whole
-        // contract is that slow-moving hardware data is never polled.
-        logBatteryDiagnosticsIfRequested()
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -5581,7 +5444,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     private func refreshBatteryDiagnostics() {
         batteryDiagnostics = BatteryDiagnosticsReader.readDiagnostics()
-        logBatteryDiagnosticsIfRequested()
     }
 
     // The countdown ticker drives the seconds-resolution readout: runs whenever a Keep Awake window is
@@ -5691,13 +5553,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             value = String(format: "%.0f%%", telemetry.batteryMonitor.currentChargeFraction * Tuning.percentScale)
         case .temperature:
             value = temperatureValueText()
-        // Two decimals because the interesting band is small and low — light inference sits near
-        // 0.3 W. "idle" rather than a bare 0.00 W when the NPU is power-gated: the counter reads a hard
-        // zero then, which is a different statement from "measured, and it rounds to zero".
-        case .ane:
-            value = telemetry.aneMonitor.currentWatts > 0
-                ? String(format: "%.2f W", telemetry.aneMonitor.currentWatts)
-                : "idle"
         case .bandwidth:
             value = String(format: "%.1f GB/s", telemetry.bandwidthMonitor.currentGigabytesPerSec)
         }
@@ -5755,8 +5610,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 return "temperature parked"
             }
             return String(format: "temperature %.0f degrees Celsius", telemetry.temperatureMonitor.currentCelsius)
-        case .ane:
-            return String(format: "neural engine %.2f watts", telemetry.aneMonitor.currentWatts)
         case .bandwidth:
             return String(format: "memory bandwidth %.1f gigabytes per second", telemetry.bandwidthMonitor.currentGigabytesPerSec)
         }
@@ -5773,7 +5626,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         case .fan: return "fan load"
         case .battery: return "battery load"
         case .temperature: return "temperature"
-        case .ane: return "neural engine load"
         case .bandwidth: return "memory bandwidth"
         }
     }
@@ -5817,15 +5669,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                     performance * Tuning.percentScale,
                     efficiency * Tuning.percentScale
                 ))
-            }
-        case .gpu:
-            // The two pipeline halves, from the dictionary the device figure was read out of. A
-            // missing half is omitted, not zero-filled.
-            if let renderer = telemetry.gpuMonitor.currentRendererUtilization {
-                clauses.append(String(format: "Renderer %.0f%%", renderer * Tuning.percentScale))
-            }
-            if let tiler = telemetry.gpuMonitor.currentTilerUtilization {
-                clauses.append(String(format: "Tiler %.0f%%", tiler * Tuning.percentScale))
             }
         case .memory:
             // Swap capacity and swap rate are independent clauses with their own flags: a failed swap
@@ -5873,7 +5716,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 clauses.append("\(diag.healthPercent)% health\(diag.isServiceRecommended ? " (Service)" : "")")
                 clauses.append("\(diag.cycleCount) cycles")
             }
-        case .network, .disk, .bandwidth, .ane:
+        case .gpu, .network, .disk, .bandwidth:
             // The primary figure is the whole reading; there is no split behind it.
             break
         }
@@ -6248,32 +6091,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             : (sourceMenuItems[activeLoadSource]?.title ?? "")
         fputs("THERMAL pressure=\(pressure.rawValue) throttling=\(pressure.isThrottling) "
               + "source=\(activeLoadSource.key) row=\"\(activeRowTitle)\" app=\"\(appRow)\"\n", stderr)
-    }
-
-    // Debug/test hook: CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
-    // LOG_AWAKE and there for the same reason — a shell with no TCC grant can't read an NSMenu, so
-    // static battery diagnostics derived on menu open must be assertable from stderr.
-    //
-    // Strictly read-only in both directions: it never assigns `batteryDiagnostics`, so the hook cannot
-    // make the menu render the diagnostics branch (§ 4.6) at a moment the menu was never open — an
-    // observability hook may not move a business decision. Off the menu-open path it reads its own
-    // throwaway copy, which is what lets a headless `EXIT_AFTER` run assert the reader at all.
-    private let logBatteryDiagnostics = ProcessInfo.processInfo.environment["CO_AWAKE_LOG_BATTERY_DIAGNOSTICS"] == "1"
-
-    private func logBatteryDiagnosticsIfRequested() {
-        guard logBatteryDiagnostics else { return }
-        if let diag = batteryDiagnostics ?? BatteryDiagnosticsReader.readDiagnostics() {
-            fputs(String(
-                format: "BATTERY_DIAGNOSTICS cycles=%d health=%d%% nominal=%dmAh design=%dmAh condition=%@\n",
-                diag.cycleCount,
-                diag.healthPercent,
-                diag.nominalCapacityMilliampHours ?? 0,
-                diag.designCapacityMilliampHours ?? 0,
-                diag.conditionText
-            ), stderr)
-        } else {
-            fputs("BATTERY_DIAGNOSTICS unavailable\n", stderr)
-        }
     }
 
     // Debug/test hook: CO_AWAKE_LOG_SLOTS=1 prints every status item's frame in SCREEN
@@ -6713,8 +6530,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         case .temperature:
             let celsius = field(telemetry.temperatureMonitor.currentCelsius, max: Tuning.temperatureMaxPlausibleCelsius)
             return "TMP \(Self.degreeField(celsius))°"
-        case .ane:
-            return "ANE \(Self.wattField(field(telemetry.aneMonitor.currentWatts, max: Tuning.labelWattCeiling)))W"
         case .bandwidth:
             // The one label that spells its unit out. GB/s next to a bare number would read as a
             // percentage like the four above it, and the bus is the only source here measured in it.
@@ -6746,10 +6561,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // that tick.
     private static func bandwidthField(_ gigabytesPerSec: Double) -> String {
         labelField(gigabytesPerSec, decimals: 1, ceiling: Tuning.labelBandwidthCeiling)
-    }
-
-    private static func wattField(_ watts: Double) -> String {
-        labelField(watts, decimals: 1, ceiling: Tuning.labelWattCeiling)
     }
 
     // Whole degrees Celsius. The plausibility ceiling doubles as the width ceiling — a reading past it

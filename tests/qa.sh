@@ -110,7 +110,6 @@ $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejecte
 # A value flag with no value exits 1: one shared branch (Config.parseStart value(for:)), shown on the
 # flag whose every *value* is non-fatal, so the contrast is real.
 $BIN --battery-threshold >/dev/null 2>&1;           chk "a value flag with no value" 1 $?
-$BIN --display bogus >/dev/null 2>&1;               chk "--display bad value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
 # The launcher's forward-only run with nobody resident answers with the private status 3 and boots
 # nothing — the launcher's cue to take the start path. Deterministic only with no other qa.sh run: the
@@ -158,7 +157,7 @@ rc=$(cat tmp/qa-once.rc); rm -f tmp/qa-once.rc
 plutil -convert json -o - - <"$J" >/dev/null 2>&1; pj=$?
 ok "exit 0, exactly one line, parses as JSON" \
    "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && [ "$pj" = 0 ] && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
-# The keys every supported macOS answers — a snapshot that degrades to `{"v":1}` on a machine with
+# The keys every supported macOS answers — a snapshot that degrades to `{"v":N}` on a machine with
 # nine working readers is a pass under "absent when unavailable" and a lie in practice.
 miss=""; for k in '"v":' '"cpu_pct":' '"mem_pct":'; do grep -q -- "$k" "$J" || miss="$miss $k"; done
 ok "carries the always-present keys" "$([ -z "$miss" ] && echo 1 || echo 0)" "missing:$miss"
@@ -556,10 +555,17 @@ sp "unknown mode -> launch default"    gif    $BIN
 grep -q '"enabled" : false' "$SF" \
   && { echo "  PASS [keepAwake block survives a settings write]"; pass=$((pass+1)); } \
   || { echo "  FAIL [keepAwake block survives a settings write]"; fail=$((fail+1)); }
-env_err=$(CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 env CO_AWAKE_DISPLAY=bogus $BIN 2>&1 >/dev/null)
-echo "$env_err" | grep -q 'Unknown display mode' \
-  && { echo "  PASS [bad CO_AWAKE_DISPLAY warns and falls back to gif]"; pass=$((pass+1)); } \
-  || { echo "  FAIL [bad CO_AWAKE_DISPLAY should warn on stderr]"; fail=$((fail+1)); }
+# A bad display value, from the flag or the env, warns and degrades to gif at launch (D13).
+bad=""
+for form in flag env; do
+  rm -f "$SF"
+  if [ "$form" = flag ]; then err=$(CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 $BIN --display bogus 2>&1 >/dev/null); rc=$?
+  else err=$(CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 env CO_AWAKE_DISPLAY=bogus $BIN 2>&1 >/dev/null); rc=$?; fi
+  got=$(sed -n 's/.*"displayMode" *: *"\([a-z]*\)".*/\1/p' "$SF" 2>/dev/null)
+  { [ "$rc" = 0 ] && echo "$err" | grep -q 'Unknown display mode' && [ "$got" = gif ]; } || bad="$bad $form(rc=$rc got=${got:-none})"
+done
+[ -z "$bad" ] && { echo "  PASS [bad --display / CO_AWAKE_DISPLAY warns and degrades to gif]"; pass=$((pass+1)); } \
+  || { echo "  FAIL [bad display value should warn and degrade to gif]:$bad"; fail=$((fail+1)); }
 # The threshold's unit differs by surface: the CLI takes whole percents, the file stores the fraction.
 bt(){ desc="$1"; expect="$2"; shift 2
   CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 "$@" >/dev/null 2>&1; rc=$?
@@ -991,9 +997,9 @@ $BIN --no-update-check --display trace >/dev/null 2>&1; rc=$?; sleep 0.6
 sk "a launch-only flag is refused and nothing changes" \
    "$([ "$rc" = 1 ] && [ "$(md5 -q "$SK/state.json")" = "$before" ] && echo 1 || echo 0)" "rc=$rc"
 # Strict where a launch degrades: a bad value is refused before anything is spooled or signalled.
-$BIN --load-source bogus >/dev/null 2>&1; rc=$?
+$BIN --load-source bogus >/dev/null 2>&1; rc=$?; $BIN --display bogus >/dev/null 2>&1; rcd=$?
 sk "a bad value is refused before anything is sent" \
-   "$([ "$rc" = 1 ] && [ -z "$(ls -A "$SK/intents" 2>/dev/null)" ] && echo 1 || echo 0)" "rc=$rc spool=$(ls -A "$SK/intents" 2>/dev/null)"
+   "$([ "$rc" = 1 ] && [ "$rcd" = 1 ] && [ -z "$(ls -A "$SK/intents" 2>/dev/null)" ] && echo 1 || echo 0)" "rc=$rc spool=$(ls -A "$SK/intents" 2>/dev/null)"
 # Three forwards at once: each owns its spool file, so none can overwrite another's.
 $BIN --display trace >/dev/null 2>&1 & f1=$!; $BIN --keep-awake 30m >/dev/null 2>&1 & f2=$!
 $BIN --battery-threshold 30 >/dev/null 2>&1 & f3=$!; wait $f1 $f2 $f3; sleep 0.8
@@ -1123,7 +1129,7 @@ RO="$PWD/tmp/qa-readout-state.json"
 rk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
 # `warming up` is legitimate for a counter-delta source on its first tick, so each shape allows the
 # placeholder; what must never appear is a different source's shape or an out-of-range number.
-for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:rate" "fan:FAN:%" "battery:BAT:%" "temperature:TMP:deg" "ane:ANE:watt" "bandwidth:BW:gbps"; do
+for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:rate" "fan:FAN:%" "battery:BAT:%" "temperature:TMP:deg" "bandwidth:BW:gbps"; do
   src=${spec%%:*}; rest=${spec#*:}; tag=${rest%%:*}; shape=${rest##*:}
   out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$RO" \
         CO_AWAKE_EXIT_AFTER=4.5 $BIN --display value --load-source "$src" 2>&1 | grep '^SLOTS')
@@ -1147,7 +1153,6 @@ for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:
     deg)  bad=$(echo "$labels" | grep -vE "^$tag +[0-9]{1,3}°$") ;;
     # Watts, one decimal. A power-gated Neural Engine reads a true 0.0, so the low end is not a
     # warm-up artifact; the width ceiling is realistic rather than true, so digits are not bounded.
-    watt) bad=$(echo "$labels" | grep -vE "^$tag +[0-9]+\.[0-9]W$") ;;
     # GB/s, one decimal, and the only label that spells its unit out — so the unit is part of the
     # shape here, not an implied one.
     gbps) bad=$(echo "$labels" | grep -vE "^$tag +[0-9]+\.[0-9] GB/s$") ;;
@@ -1235,7 +1240,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # above, which is what makes the second half assertable.
   before=$(stat -f %m CoAwake)
   snap=$(./awake snapshot 2>&1); rc=$?
-  { [ "$rc" = 0 ] && [ "$(printf '%s' "$snap" | grep -c '"v":1')" = 1 ]; } \
+  { [ "$rc" = 0 ] && [ "$(printf '%s' "$snap" | grep -c '"v":')" = 1 ]; } \
     && echo "  PASS snapshot answers beside a live instance" \
     || { echo "  FAIL snapshot beside a live instance (rc=$rc, got: $snap)"; total_fail=$((total_fail+1)); }
   [ "$(stat -f %m CoAwake)" = "$before" ] \
