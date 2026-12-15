@@ -533,8 +533,8 @@ private enum Tuning {
     // off (the caller decides whether that shape was even spellable; this is the last line, not the
     // parser), anything above is pulled into the valid band.
     // The menu's ladder of release points, as charge fractions. A short span either side of the 20%
-    // default — the menu exists for the common relocation, and anything else is one row further into
-    // Custom…, which is cheaper than a row per percent. Kept ≥5% apart so no two rows can both match a
+    // default — the menu exists for the common relocation, and anything else is a CLI value
+    // (--battery-threshold), which is cheaper than a row per percent. Kept ≥5% apart so no two rows can both match a
     // configured value (see refreshBatteryThresholdSelectionState's tolerance).
     static let batteryThresholdRows: [Double] = [0.10, 0.15, 0.20, 0.30]
 
@@ -588,24 +588,10 @@ private enum Tuning {
         "NoDisplaySleepAssertion",
     ]
 
-    // Keep-awake track line tints — a warm/cool pairing (design POC). Each option carries two tones
-    // so the 2pt line holds contrast on both menu-bar appearances: lighter on a dark bar, deeper on a
-    // light one (the bestMatch lives in KeepAwakeColor.color(for:)). "Dusty Teal" is the default —
-    // being chromatic it reads on grayscale preset art by hue rather than lightness, so it stays
-    // legible even on full-height art where the near-neutral companions can fade. The set is
-    // user-selectable via the Keep Awake submenu. Beyond Teal/Sand, three "post-AI minimal" tints:
-    // Graphite (near-neutral cool gray), Mauve (desaturated lavender), Sage (grey-green with an olive
-    // lean) — all heavily desaturated, same two-tone (lighter on dark bar, deeper on light) formula.
+    // The keep-awake track line on colored preset art: Dusty Teal, chromatic so it reads on grayscale art by
+    // hue rather than lightness. Lighter on a dark menu bar, deeper on a light one.
     static let keepAwakeBarTealDark = NSColor(srgbRed: 0.51, green: 0.70, blue: 0.69, alpha: 1)  // #82B3AF
     static let keepAwakeBarTealLight = NSColor(srgbRed: 0.33, green: 0.50, blue: 0.49, alpha: 1) // #557F7C
-    static let keepAwakeBarSandDark = NSColor(srgbRed: 0.847, green: 0.765, blue: 0.608, alpha: 1) // #D8C39B
-    static let keepAwakeBarSandLight = NSColor(srgbRed: 0.698, green: 0.604, blue: 0.431, alpha: 1) // #B29A6E
-    static let keepAwakeBarGraphiteDark = NSColor(srgbRed: 0.659, green: 0.682, blue: 0.710, alpha: 1) // #A8AEB5
-    static let keepAwakeBarGraphiteLight = NSColor(srgbRed: 0.420, green: 0.443, blue: 0.478, alpha: 1) // #6B717A
-    static let keepAwakeBarMauveDark = NSColor(srgbRed: 0.702, green: 0.651, blue: 0.769, alpha: 1) // #B3A6C4
-    static let keepAwakeBarMauveLight = NSColor(srgbRed: 0.494, green: 0.443, blue: 0.569, alpha: 1) // #7E7191
-    static let keepAwakeBarSageDark = NSColor(srgbRed: 0.576, green: 0.710, blue: 0.514, alpha: 1) // #93B583
-    static let keepAwakeBarSageLight = NSColor(srgbRed: 0.392, green: 0.522, blue: 0.353, alpha: 1) // #64855A
     static let keepAwakeBarThickness: CGFloat = 2.0
     static let keepAwakeBarGap: CGFloat = 1.0
     // The break in the middle of the line for a hold that is NOT our own running one (foreign, paused).
@@ -668,8 +654,8 @@ private enum Tuning {
 
 // Centralized menu-item vocabulary — every fixed label and every label *prefix* that a refresh
 // function rebuilds lives here, so a rename touches one site and the placeholder can't drift from
-// the live value. Data-driven groups (LoadSource.menuTitle, PresetDescriptor.menuTitle,
-// KeepAwakeColor.menuTitle) are already single-source and stay there; this namespace covers the
+// the live value. Data-driven groups (LoadSource.menuTitle, PresetDescriptor.menuTitle)
+// are already single-source and stay there; this namespace covers the
 // literals that were previously inlined at both a creation site and a refresh site.
 //
 // A row that models a qualifier sitting *between* the prefix and the colon
@@ -681,7 +667,6 @@ private enum Tuning {
 private enum MenuTitle {
     // Group 1 — static, single-site labels (moved for inventory completeness).
     static let keepAwake = "Keep Awake"
-    static let indicatorTint = "Indicator Bar Tint"
     static let presets = "Presets"
     static let about = "About"
     static let exit = "Exit"
@@ -708,7 +693,6 @@ private enum MenuTitle {
         "Keep Awake no longer releases at a chosen level, but still always releases at \(criticalPercent)% on battery."
     }
     private static var criticalPercent: Int { Int((Tuning.batteryCriticalThreshold * Tuning.percentScale).rounded()) }
-    static let batteryThresholdCustom = "Custom…"
     // Shared by the rows and the parent row's readout, so a row and the title it selects always agree.
     static func batteryThresholdValue(_ fraction: Double) -> String {
         fraction <= Tuning.batteryThresholdOff
@@ -765,7 +749,6 @@ private enum MenuTitle {
     static let keepAwakeFor = "Keep Awake For"
     static let keepAwakeDurationHeader = "Duration"
     static let keepAwakeIndefinite = "Until turned off"
-    static let keepAwakeCustomDuration = "Custom…"
     // Both halves of the answer: time left, and the wall-clock moment it ends.
     static func keepAwakeRemainingRow(_ remaining: String, until: String) -> String {
         "\(remaining) left (until \(until))"
@@ -946,42 +929,6 @@ private enum DisplayMode: String, CaseIterable {
 
 }
 
-// Keep-awake bar tint options. A registry (menu title + per-appearance tint) so the menu items, the
-// radio-selection check, and the drawn bar color all derive from one source of truth — mirroring
-// LoadSource/PresetDescriptor. The pairing is the design POC's verdict: cool Dusty Teal drives the
-// mark (default), with near-neutral Sand as the warm companion. Menu-only, like Keep Awake itself —
-// no CLI/env, so the rawValue exists only to tag the menu items for the radio group.
-private enum KeepAwakeColor: Int, CaseIterable {
-    case teal = 0
-    case sand = 1
-    case graphite = 2
-    case mauve = 3
-    case sage = 4
-
-    var menuTitle: String {
-        switch self {
-        case .teal: return "Dusty Teal"
-        case .sand: return "Sand"
-        case .graphite: return "Graphite"
-        case .mauve: return "Mauve"
-        case .sage: return "Sage"
-        }
-    }
-
-    // Lighter tone on a dark menu bar, deeper on a light one — the same bestMatch the rest of the app
-    // uses for appearance-aware drawing, so the choice keeps its identity across theme switches.
-    func color(for appearance: NSAppearance?) -> NSColor {
-        let dark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        switch self {
-        case .teal: return dark ? Tuning.keepAwakeBarTealDark : Tuning.keepAwakeBarTealLight
-        case .sand: return dark ? Tuning.keepAwakeBarSandDark : Tuning.keepAwakeBarSandLight
-        case .graphite: return dark ? Tuning.keepAwakeBarGraphiteDark : Tuning.keepAwakeBarGraphiteLight
-        case .mauve: return dark ? Tuning.keepAwakeBarMauveDark : Tuning.keepAwakeBarMauveLight
-        case .sage: return dark ? Tuning.keepAwakeBarSageDark : Tuning.keepAwakeBarSageLight
-        }
-    }
-}
-
 // Unprivileged process identity, for Keep Awake's process binding (--keep-awake-pid). Three
 // questions, each answerable for a process the calling user owns without root, a TCC grant or a `ps`
 // fork: is this pid still running, what is it called, and which running process does a typed name mean.
@@ -1082,8 +1029,8 @@ private enum ProcessProbe {
 }
 
 // A Keep Awake window: indefinite (the default — runs until turned off or the app quits) or a fixed
-// length, after which `caffeinate -t` exits by itself and the Mac is free to sleep again. A registry
-// like KeepAwakeColor, so the menu rows, the radio-selection check, the arming path, and the
+// length, after which `caffeinate -t` exits by itself and the Mac is free to sleep again.
+// One registry, so the menu rows, the radio-selection check, the arming path, and the
 // `--keep-awake` parser share one source of truth. Armable from the menu or at launch (CLI/env or a
 // window restored from disk — see StateStore).
 private enum KeepAwakeDuration: Equatable {
@@ -1695,8 +1642,6 @@ private enum IntentForwarder {
 // are what actually does the compatibility work.
 private struct PersistedState: Codable {
     struct KeepAwake: Codable {
-        // KeepAwakeColor.rawValue. Purely cosmetic, so it is restored unconditionally.
-        var tint: Int?
         // The instant the armed window ENDS — absolute, not a length. Storing "4 hours" and re-arming
         // four fresh hours on the next launch would silently extend every window across a reboot;
         // storing the end instant means what comes back is the window the user actually asked for,
@@ -4378,12 +4323,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var traceChartPresetItem: NSMenuItem!
     private var liveValuePresetItem: NSMenuItem!
     // Keep Awake tint submenu items
-    private var keepAwakeTintMenuItem: NSMenuItem!
-    private var keepAwakeTintItems: [NSMenuItem] = []
     // "Battery Release Threshold ▸" submenu: Keep Awake's battery release threshold.
     private var batteryThresholdMenuItem: NSMenuItem!
     private var batteryThresholdItems: [NSMenuItem] = []
-    private var batteryThresholdCustomItem: NSMenuItem!
     private static let batteryThresholdNeverTag = -1
     private var startAtLoginMenuItem: NSMenuItem!
     private var presetMenuItems: [NSMenuItem] = []
@@ -4487,7 +4429,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // and are read ONLY by selectKeepAwakeDuration. With the intent off no row is marked — turning it
     // off is the first row's job, not a row in this group.
     private var keepAwakeDurationItems: [NSMenuItem] = []
-    private var keepAwakeCustomDurationItem: NSMenuItem!
     private var keepAwakeProcessItem: NSMenuItem!
     private var keepAwakeStatusItem: NSMenuItem!
     // The status row's own separator, hidden with it — it is the submenu's last row, and a trailing
@@ -4504,7 +4445,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let isEmpty: Bool
         let isDark: Bool
         let tintTone: String
-        let activeColorRaw: Int
+        let colorTint: Bool
         let countdown: String?
         let totalWidthHalfPt: Int
     }
@@ -4516,7 +4457,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let totalWidthHalfPt: Int
         let isDark: Bool
         let tintTone: String
-        let activeColorRaw: Int
+        let colorTint: Bool
     }
     private var lastValueRenderSignature: ValueRenderSignature?
     // The .value readout as last drawn. The button renders it as an image (.imageOnly), so button.title
@@ -4553,7 +4494,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // Keep-awake bar tint, user-selectable via the Keep Awake submenu. Menu-only (no CLI/env), but
     // persisted: it is cosmetic and carries no sleep consequence, so it is restored unconditionally
     // at launch even when the saved window isn't.
-    private var activeKeepAwakeColor: KeepAwakeColor = .teal
     // Updated by the IOKit power-source notification. `nil` on a desktop Mac (no battery) or a failed
     // read, so battery is never a disengage trigger there. Carries the charge FIGURE, not just a
     // low/not-low flag, because the paused menu row shows the percentage — and batteryMonitor can't
@@ -4734,7 +4674,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // Display mode radio section at top level; Runner GIF carries the presets submenu.
         infoMenu.addItem(NSMenuItem.separator())
         makeDisplayModeMenuItems().forEach(infoMenu.addItem)
-        infoMenu.addItem(makeKeepAwakeTintMenuItem())
 
         // App lifecycle and low-frequency options at top level.
         infoMenu.addItem(NSMenuItem.separator())
@@ -4928,9 +4867,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         submenu.addItem(neverItem)
         batteryThresholdItems.append(neverItem)
 
-        batteryThresholdCustomItem = makeSelectionItem(MenuTitle.batteryThresholdCustom, action: #selector(promptCustomBatteryThreshold))
-        submenu.addItem(batteryThresholdCustomItem)
-
         batteryThresholdMenuItem.submenu = submenu
         return batteryThresholdMenuItem
     }
@@ -4949,9 +4885,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         keepAwakeProcessItem = makeSelectionItem(MenuTitle.keepAwakeUntilProcessExits, action: #selector(promptKeepAwakeBoundProcess))
         keepAwakeSubmenu.addItem(keepAwakeProcessItem)
 
-        keepAwakeCustomDurationItem = makeSelectionItem(MenuTitle.keepAwakeCustomDuration, action: #selector(promptCustomKeepAwakeDuration))
-        keepAwakeSubmenu.addItem(keepAwakeCustomDurationItem)
-
         keepAwakeStatusItem = NSMenuItem(title: "", action: nil, keyEquivalent: "")
         keepAwakeStatusItem.isEnabled = false
         keepAwakeStatusItem.isHidden = true
@@ -4965,28 +4898,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         keepAwakeMenuItem.submenu = keepAwakeSubmenu
         return keepAwakeMenuItem
-    }
-
-    private func makeKeepAwakeTintMenuItem() -> NSMenuItem {
-        let parentItem = NSMenuItem(title: MenuTitle.indicatorTint, action: nil, keyEquivalent: "")
-        let submenu = NSMenu(title: MenuTitle.indicatorTint)
-        for choice in KeepAwakeColor.allCases {
-            let item = makeSelectionItem(choice.menuTitle, action: #selector(selectKeepAwakeTint(_:)), tag: choice.rawValue)
-            submenu.addItem(item)
-            keepAwakeTintItems.append(item)
-        }
-        parentItem.submenu = submenu
-        keepAwakeTintMenuItem = parentItem
-        return parentItem
-    }
-
-    @objc
-    private func selectKeepAwakeTint(_ sender: NSMenuItem) {
-        guard let choice = KeepAwakeColor(rawValue: sender.tag) else { return }
-        activeKeepAwakeColor = choice
-        updateSleepPrevention()
-        refreshKeepAwakeSelectionState()
-        persistState()
     }
 
     private func makeDisplayModeMenuItems() -> [NSMenuItem] {
@@ -6002,16 +5913,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             item.isEnabled = fileManager.fileExists(atPath: preset.path)
             item.state = (isGif && activePreset?.key == preset.key) ? .on : .off
         }
-        refreshKeepAwakeTintMenuState()
-    }
-
-    private func refreshKeepAwakeTintMenuState() {
-        let canChooseTint = usesColorBarTint
-        keepAwakeTintMenuItem?.isHidden = !canChooseTint
-        for item in keepAwakeTintItems {
-            item.isEnabled = canChooseTint
-            item.state = (canChooseTint && item.tag == activeKeepAwakeColor.rawValue) ? .on : .off
-        }
     }
 
     // Merged Keep Awake radio group (Off + one row per tint). Off is marked when caffeinate is disabled;
@@ -6110,22 +6011,18 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     private func refreshKeepAwakeSelectionState() {
         let enabled = sleepPreventer.isEnabled
-        refreshKeepAwakeTintMenuState()
 
         // Window group. When Keep Awake is off no row is marked. When enabled, exactly one row holds
         // the mark:
         // - A pid binding marks "Until a process exits…"
         // - A preset window (or indefinite "Until turned off") marks that preset's row
-        // - A non-preset remaining window marks "Custom…"
+        // - A window matching no row (a CLI length, a resumed remainder) marks none; the first row shows it
         let rows = KeepAwakeDuration.presetRows
         let boundLabel = enabled ? keepAwakeBoundProcessLabel : nil
-        var matchedPresetRow = false
         for (index, item) in keepAwakeDurationItems.enumerated() where index < rows.count {
             let selected = enabled && boundLabel == nil && rows[index] == keepAwakeSelectedDuration
-            if selected { matchedPresetRow = true }
             item.state = selected ? .on : .off
         }
-        keepAwakeCustomDurationItem.state = (enabled && boundLabel == nil && !matchedPresetRow) ? .on : .off
         keepAwakeProcessItem.state = (enabled && boundLabel != nil) ? .on : .off
 
         // Three things can be true at once — keep-awake is on, a window is armed, a condition has it
@@ -6416,8 +6313,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Parent title carries the readout ("Battery Release Threshold: 20%" / ": Never") and the rows mark the
-    // active choice; a value matching no row marks Custom… instead, the same fallback the duration
-    // group uses. Addresses the stored array, never menu positions.
+    // active choice; a value matching no row (set from the CLI) marks none, and the parent title shows it. Addresses the stored array, never menu positions.
     private func refreshBatteryThresholdSelectionState() {
         batteryThresholdMenuItem.title =
             MenuTitle.batteryThreshold(MenuTitle.batteryThresholdValue(keepAwakeBatteryThreshold))
@@ -6425,22 +6321,19 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let isNever = keepAwakeBatteryThreshold <= Tuning.batteryThresholdOff
         batteryThresholdMenuItem.toolTip =
             isNever ? MenuTitle.batteryThresholdNeverTooltip : MenuTitle.batteryThresholdTooltip
-        var matchedARow = false
         for item in batteryThresholdItems {
             let selected: Bool
             if item.tag == Self.batteryThresholdNeverTag {
                 selected = isNever
             } else {
                 // Every surface feeds this value as wholePercent/100, so exact equality would in fact
-                // hold; the tolerance is here so a future half-percent source degrades to "Custom…"
-                // rather than to a row that is merely close. Rows are ≥5% apart, so it can't match two.
+                // hold; the tolerance is here so a future half-percent source marks no row
+                // rather than one that is merely close. Rows are ≥5% apart, so it can't match two.
                 selected = !isNever
                     && abs(Tuning.batteryThresholdRows[item.tag] - keepAwakeBatteryThreshold) < 0.0005
             }
             item.state = selected ? .on : .off
-            if selected { matchedARow = true }
         }
-        batteryThresholdCustomItem.state = matchedARow ? .off : .on
     }
 
     // MARK: - Status Bar Display & Sizing
@@ -6592,7 +6485,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 totalWidthHalfPt: Int((totalW * 2.0).rounded()),
                 isDark: appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua,
                 tintTone: tone?.rawValue ?? "none",
-                activeColorRaw: usesColorBarTint ? activeKeepAwakeColor.rawValue : -1
+                colorTint: usesColorBarTint
             )
             if button.image == nil || sig != lastValueRenderSignature {
                 lastValueRenderSignature = sig
@@ -6649,7 +6542,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             isEmpty: loadHistory.isEmpty,
             isDark: isDark,
             tintTone: keepAwakeTint(for: hold, paused: paused)?.rawValue ?? "none",
-            activeColorRaw: usesColorBarTint ? activeKeepAwakeColor.rawValue : -1,
+            colorTint: usesColorBarTint,
             countdown: countdown,
             totalWidthHalfPt: Int((totalWidth * 2.0).rounded())
         )
@@ -7177,7 +7070,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             PersistedState(
                 version: StateStore.currentVersion,
                 keepAwake: PersistedState.KeepAwake(
-                    tint: activeKeepAwakeColor.rawValue,
                     deadline: keepAwakeDeadline,
                     enabled: sleepPreventer.isEnabled
                 ),
@@ -7333,11 +7225,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private func applyLaunchKeepAwakeState() {
         let saved = StateStore.load()?.keepAwake
 
-        // Tint first: it applies in every branch, including an explicit CLI off.
-        if let tint = saved?.tint.flatMap(KeepAwakeColor.init(rawValue:)) {
-            activeKeepAwakeColor = tint
-        }
-
         switch config.keepAwake {
         case .off:
             return                          // explicit CLI off — ignore any saved window
@@ -7360,8 +7247,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         guard saved?.enabled == true,
               let deadline = saved?.deadline,
               deadline.timeIntervalSinceNow > 0 else { return }
-        // The mark lands on Custom… rather than the row originally picked, which is accurate: what is
-        // being resumed is the REMAINDER of that window, not a fresh 4 hours.
+        // No row is marked for a resumed window: what comes back is the REMAINDER, not a fresh row.
         keepAwakeSelectedDuration = .seconds(deadline.timeIntervalSinceNow)
         keepAwakeDeadline = deadline
         sleepPreventer.setEnabled(true)
@@ -7380,25 +7266,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // MARK: - Menu actions & prompts
 
-    // Prompt for a custom window. Minutes clamp to 0…59 and hours to Tuning.keepAwakeMaxHours rather
-    // than erroring (KeepingYouAwake rejects out-of-range input with an inline error; a clamp is kinder
-    // at bedtime). 0 hr 0 min is treated as Cancel — never arm a zero-length window.
-    @objc
-    private func promptCustomKeepAwakeDuration() {
-        guard let values = runFieldPrompt(
-            title: "Keep Awake For…",
-            message: "The Mac stays awake this long, then sleeps on its own. Up to \(Tuning.keepAwakeMaxHours) hours.",
-            action: "Start",
-            fields: [PromptField(label: "Hours", value: "1"), PromptField(label: "Minutes", value: "0")]
-        ) else { return }
-
-        let hours = min(max(Int(values[0].trimmingCharacters(in: .whitespaces)) ?? 0, 0), Tuning.keepAwakeMaxHours)
-        let minutes = min(max(Int(values[1].trimmingCharacters(in: .whitespaces)) ?? 0, 0), Tuning.keepAwakeMaxMinutes)
-        let total = TimeInterval(hours * 3600 + minutes * 60)
-        guard total > 0 else { return }
-        armKeepAwake(with: .seconds(total))
-    }
-
     // A row in the Battery Release Threshold group. Tags are indices into Tuning.batteryThresholdRows, with
     // batteryThresholdNeverTag for the Never row.
     @objc
@@ -7408,41 +7275,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         } else if Tuning.batteryThresholdRows.indices.contains(sender.tag) {
             setBatteryThreshold(Tuning.batteryThresholdRows[sender.tag])
         }
-    }
-
-    // Prompt for a release point the rows don't cover. One field, whole percents — the same unit and
-    // the same refusal of a decimal as --battery-threshold, since a value that reads as 0.2% under one
-    // convention and 20% under the other is not something to guess at in either place.
-    //
-    // Where this DOES diverge from the flag: unparseable input changes nothing instead of falling back
-    // to the default. "Clamp, never reject" exists because a bad value baked into a login item fires
-    // with nobody present, and dropping the app or silently disabling the policy would be the worse
-    // outcome. In a modal the user is right here — quietly applying 20% to a typo would be the
-    // surprise. Out-of-*range* numbers still clamp, exactly as the flag's do.
-    @objc
-    private func promptCustomBatteryThreshold() {
-        let current = Int((keepAwakeBatteryThreshold * Tuning.percentScale).rounded())
-        guard let values = runFieldPrompt(
-            title: "Release Keep Awake At…",
-            message: """
-                Keep Awake stops holding the Mac awake at or below this charge, on battery. \
-                \(Int(Tuning.batteryThresholdMin * Tuning.percentScale))–\
-                \(Int(Tuning.batteryThresholdMax * Tuning.percentScale))%, or 0 to never release on charge \
-                alone. At or below \(Int(Tuning.batteryCriticalThreshold * Tuning.percentScale))% on battery it \
-                always releases.
-                """,
-            action: "Apply",
-            fields: [PromptField(label: "Percent", value: String(current))]
-        ) else { return }
-
-        var text = values[0].trimmingCharacters(in: .whitespaces)
-        if text.hasSuffix("%") { text.removeLast() }             // accepted, as on the CLI
-        text = text.trimmingCharacters(in: .whitespaces)
-        // A blank field, a decimal, or anything else unreadable = no change (see above). `0` is the
-        // exception that must parse: it is the numeric spelling of Never. A negative is refused rather
-        // than collapsed to Never by the clamp — a stray minus sign is a typo, not a policy decision.
-        guard let percent = Int(text), percent >= 0 else { return }
-        setBatteryThreshold(Double(percent) / Tuning.percentScale)
     }
 
     // Single point that changes the release threshold — the mutating gesture, so it persists, the same
@@ -7870,10 +7702,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // isSplit from it, so the two can never come from different precedence reads.
     private func keepAwakeTintColor(for tint: KeepAwakeTint, appearance: NSAppearance?) -> NSColor {
         let baseColor: NSColor
+        let isDark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if usesColorBarTint {
-            baseColor = activeKeepAwakeColor.color(for: appearance)
+            baseColor = isDark ? Tuning.keepAwakeBarTealDark : Tuning.keepAwakeBarTealLight
         } else {
-            let isDark = appearance?.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             baseColor = isDark ? Tuning.traceChartMonoDark : Tuning.traceChartMonoLight
         }
         return baseColor.withAlphaComponent(tint.alpha)
