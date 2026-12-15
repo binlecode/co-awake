@@ -5,8 +5,7 @@
 # Coverage tiers (the boundary CI is built around — see README "Testing & CI"):
 #   core      §1 build (warning-clean) · §2 CLI parse + version · §2a `snapshot` · §2b `status` ·
 #             §2c `presets` · §2d pre-push hook fixtures (tests/test-pre-push-hook.sh). Never boots
-#             the GUI, so it runs on any macOS (incl. a headless CI runner), but like every tier it
-#             must not overlap another qa.sh run (shared tmp/awake-check name, ADLC.md §2). This is the
+#             the GUI, so it runs on any macOS (incl. a headless CI runner). This is the
 #             required gate — and it is deliberately THIN: §1–§2c drive the real compiled binary
 #             (which needs a status item for anything more), §2d drives the real hook through real
 #             `git push` into throwaway bare repos.
@@ -35,7 +34,7 @@
 #   tests/qa.sh                 core + gui              (local default — unchanged behavior)
 #   tests/qa.sh --core          core only              (headless / CI-safe subset)
 #   tests/qa.sh --gui           build + gui only        (best-effort GUI job)
-#   tests/qa.sh --launcher      core + gui + launcher   (NOTE while an instance is resident)
+#   tests/qa.sh --all           core + gui + launcher   (§6 NOTEs when singleton=true)
 #   tests/qa.sh --help
 #
 # Exits 0 only if every section that ran passes.
@@ -49,7 +48,7 @@ for arg in "$@"; do
   case "$arg" in
     --core|--no-gui) RUN_GUI=0 ;;
     --gui)           RUN_NONGUI=0 ;;
-    --launcher)      RUN_LAUNCHER=1 ;;
+    --all)           RUN_LAUNCHER=1 ;;
     -h|--help)
       awk 'NR==1{next} /^#/{sub(/^# ?/,"");print;next} {exit}' "$0"; exit 0 ;;
     *) echo "unknown flag: $arg (try --help)"; exit 2 ;;
@@ -66,7 +65,8 @@ QA_DEFAULT_STATE="$PWD/tmp/qa-default-state/state.json"
 QA_DEFAULT_LOG="$PWD/tmp/qa-default-state/co-awake.log"
 export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
 export CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
-BIN=./tmp/awake-check
+# Per-run name: every probe's needle is the binary's own name, so concurrent runs cannot see each other.
+BIN=./tmp/awake-check-$$
 GIF="$PWD/gifs/totoro.gif"
 total_fail=0
 
@@ -112,8 +112,8 @@ $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejecte
 $BIN --battery-threshold >/dev/null 2>&1;           chk "a value flag with no value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
 # The launcher's forward-only run with nobody resident answers with the private status 3 and boots
-# nothing — the launcher's cue to take the start path. Deterministic only with no other qa.sh run: the
-# needle is this check build's own name, which no installed instance carries but a concurrent run's does.
+# nothing — the launcher's cue to take the start path. Deterministic: the
+# needle is this run's own binary name, which no other process carries.
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
 # Presets are data: `presets` lists them, and the help names none.
 leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do
@@ -245,7 +245,7 @@ fi
 # R25's contract. Core tier for the same reason as §2a: the path builds no NSApplication. What this
 # tier can assert is the no-instance answer and the read-only promise; the live-instance half needs a
 # real process and lives in §3j. Deterministic here despite a developer's own app being up, because
-# $BIN is ./tmp/awake-check: the probe's needle is the binary's OWN executable name, so a check build
+# $BIN is ./tmp/awake-check-<pid>: the probe's needle is the binary's OWN executable name, so a check build
 # answers for check builds and never for the installed CoAwake.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2b status [core]"
@@ -979,7 +979,7 @@ pass=0; fail=0
 SK="$PWD/tmp/qa-start-live"; rm -rf "$SK"; mkdir -p "$SK"
 export CO_AWAKE_STATE_FILE="$SK/state.json" CO_AWAKE_FORCE_BATTERY=100:ac
 setting(){ plutil -extract "$1" raw -o - "$SK/state.json" 2>/dev/null; }
-count(){ pgrep -U "$(id -u)" -f "awake-check( |$)" | wc -l | tr -d ' '; }
+count(){ pgrep -U "$(id -u)" -f "${BIN##*/}( |$)" | wc -l | tr -d ' '; }
 CO_AWAKE_EXIT_AFTER=12 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
 sleep 2
 # Expected lines built first: bash 3.2 splits an escaped quote inside "$(…)" into separate words.
@@ -1025,11 +1025,11 @@ state_of(){ ps -p "$1" -o state= 2>/dev/null | tr -d ' '; }
 CO_AWAKE_EXIT_AFTER=6 sh -c 'kill -STOP $$; exec "$@"' sh $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
 for _ in $(seq 50); do case "$(state_of $app)" in T*) break ;; esac; sleep 0.02; done
 $BIN snapshot >/dev/null 2>&1 & young=$!
-for _ in $(seq 100); do ps -p $young -o comm= 2>/dev/null | grep -q 'awake-check$' && break; sleep 0.005; done
+for _ in $(seq 100); do ps -p $young -o comm= 2>/dev/null | grep -q "${BIN##*/}\$" && break; sleep 0.005; done
 kill -STOP $young 2>/dev/null
 if case "$(state_of $app)" in T*) true ;; *) false ;; esac \
    && case "$(state_of $young)" in T*) true ;; *) false ;; esac \
-   && ps -p $young -o comm= 2>/dev/null | grep -q 'awake-check$'; then
+   && ps -p $young -o comm= 2>/dev/null | grep -q "${BIN##*/}\$"; then
   kill -CONT $app; sleep 3
   spool=$(ls -A "$SK/intents" 2>/dev/null)
   sk "a booting instance does not forward to a younger process of its own name (R32)" \
@@ -1174,8 +1174,7 @@ launcher_resident=""
 [ "$RUN_LAUNCHER" = 1 ] && launcher_resident=$(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' ')
 if [ -n "$launcher_resident" ]; then
   section "§6 launcher wrapper + singleton [launcher]"
-  echo "  NOTE [a CoAwake instance is resident (pid ${launcher_resident% }); §6 stops only what it started,"
-  echo "        so it ran nothing — stop that instance, re-run, then restore it]"
+  echo "  NOTE [singleton=true (pid ${launcher_resident% }): §6 stops only what it started, so it ran nothing]"
 elif [ "$RUN_LAUNCHER" = 1 ]; then
   section "§6 launcher wrapper + singleton [launcher]"
   # Every pid a start below reports as `started` goes on this list, and the cleanup signals only these,
@@ -1276,7 +1275,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   done
   export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE" CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
 else
-  skip "§6 launcher wrapper [launcher]" "opt-in — re-run with: tests/qa.sh --launcher"
+  skip "§6 launcher wrapper [launcher]" "opt-in — re-run with: tests/qa.sh --all"
 fi
 
 # --- Cleanup + verdict -----------------------------------------------------

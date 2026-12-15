@@ -1547,7 +1547,7 @@ and record them. Run it, and any hand-started instance, with an isolated `CO_AWA
 |---|---|---|---|---|
 | A `CO_AWAKE_LOG_MENU` hook (or a first-row field on `LOG_AWAKE`) so `qa.sh` can assert menu structure | NOT ADOPTED | A new or widened hook is an interface change to the observability set. What it would close is narrow: first-row text and nesting, whose underlying effects are already asserted. | The hook set stays minimal, read-only and non-writing. | A first-row or submenu text regression ships with `qa.sh` all green, or CI without TCC must assert the first row's text. |
 
-**`tests/qa.sh --launcher` is not in the default release run.** The launcher's guard matches any
+**`tests/qa.sh --all` is not in the default release run.** The launcher's guard matches any
 `/CoAwake` binary, so a resident instance (the login item) would answer every start §6 makes. §6
 therefore signals only the victim pid it read from its own `started` reply, and with an instance
 already resident it prints NOTE and runs nothing rather than stopping it; who may run it is
