@@ -2116,10 +2116,6 @@ private final class GPULoadMonitor {
     private static let channelName = "GPUPH"
     private static let idleStates: Set<String> = ["OFF", "IDLE", "DOWN"]
 
-    private struct Reading {
-        var device: Double
-    }
-
     var isAvailable: Bool {
         if !availabilityChecked {
             available = (readUtilization() != nil || ensureSubscribed() != nil)
@@ -2143,13 +2139,13 @@ private final class GPULoadMonitor {
             return activeFraction
         }
 
-        guard let reading = readUtilization() else {
+        guard let device = readUtilization() else {
             hasSample = false
             return nil
         }
-        currentUtilization = reading.device
+        currentUtilization = device
         hasSample = true
-        return reading.device
+        return device
     }
 
     private func ensureSubscribed() -> IOReportSubscription? {
@@ -2183,14 +2179,14 @@ private final class GPULoadMonitor {
     // Max "Device Utilization %" across matched accelerators. The IOClass is HW-specific
     // (e.g. AGXAcceleratorG16X on Apple Silicon), so match the provider class "IOAccelerator" first,
     // then fall back to "AGXAccelerator".
-    private func readUtilization() -> Reading? {
+    private func readUtilization() -> Double? {
         for matchKey in ["IOAccelerator", "AGXAccelerator"] {
             if let reading = readUtilization(matching: matchKey) { return reading }
         }
         return nil
     }
 
-    private func readUtilization(matching className: String) -> Reading? {
+    private func readUtilization(matching className: String) -> Double? {
         guard let matching = IOServiceMatching(className) else { return nil }
         var iterator: io_iterator_t = 0
         guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
@@ -2198,7 +2194,7 @@ private final class GPULoadMonitor {
         }
         defer { IOObjectRelease(iterator) }
 
-        var best: Reading?
+        var best: Double?
         var entry = IOIteratorNext(iterator)
         while entry != 0 {
             defer {
@@ -2212,8 +2208,8 @@ private final class GPULoadMonitor {
             // than counted as an idle one, which would drag the max down on a machine that has both.
             guard let stats = prop.takeRetainedValue() as? [String: Any],
                   let pct = (stats["Device Utilization %"] as? NSNumber)?.doubleValue else { continue }
-            let reading = Reading(device: Self.fraction(pct))
-            if reading.device >= (best?.device ?? -1) { best = reading }
+            let device = Self.fraction(pct)
+            if device >= (best ?? -1) { best = device }
         }
         return best
     }
@@ -3063,9 +3059,8 @@ enum BatteryDiagnosticsReader {
 //
 // Unlike every other reader here, IOReport is a STATEFUL DELTA API rather than a point read: a
 // subscription is opened over a channel group for the life of the process, and a reading is the
-// difference between two samples. Both shapes of channel come through the same delta — a SIMPLE
-// channel carries one accumulated integer (an accumulated energy counter), a STATE channel carries a
-// residency histogram (the bus's time-per-bandwidth-bucket).
+// difference between two samples. Both readers use STATE channels, which carry a residency
+// histogram (GPU performance states; the bus's time-per-bandwidth-bucket).
 @MainActor
 private final class IOReportClient {
     typealias CopyChannelsInGroup = @convention(c)

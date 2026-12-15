@@ -64,7 +64,7 @@ QA_DEFAULT_LOG="$PWD/tmp/qa-default-state/co-awake.log"
 export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
 export CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
 # Per-run name: every probe's needle is the binary's own name, so concurrent runs cannot see each other.
-BIN=./tmp/awake-check-$$
+BIN=./tmp/awake-check-$$-q
 trap 'rm -f "$BIN"' EXIT   # an interrupted run leaves no per-run binary
 GIF="$PWD/gifs/totoro.gif"
 total_fail=0
@@ -130,7 +130,7 @@ else
 skip "§2 CLI parse paths [core]" "core tier not selected (--gui)"
 fi
 
-# It belongs in THIS tier and not the GUI one.
+# The snapshot path builds no GUI, so a pass in this tier is the headless proof.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2a snapshot [core — headless proof]"
 pass=0; fail=0
@@ -144,7 +144,7 @@ plutil -convert json -o - - <"$J" >/dev/null 2>&1; pj=$?
 ok "exit 0, exactly one line, parses as JSON" \
    "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && [ "$pj" = 0 ] && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
 # The keys every supported macOS answers.
-miss=""; for k in '"v":' '"cpu_pct":' '"mem_pct":'; do grep -q -- "$k" "$J" || miss="$miss $k"; done
+miss=""; for k in '"v":2,' '"cpu_pct":' '"mem_pct":'; do grep -q -- "$k" "$J" || miss="$miss $k"; done
 ok "carries the always-present keys" "$([ -z "$miss" ] && echo 1 || echo 0)" "missing:$miss"
 # The categorical keys a caller gates work on.
 for kv in "memory_pressure:normal|warn|critical" "power_source:ac|battery" "thermal:nominal|fair|serious|critical"; do
@@ -812,7 +812,7 @@ export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"; unset CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
 echo "  start (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# Cold start is lenient (a stale keyword in a state file or login item must not stop an unattended launch.
+# Unknown preset: cold start degrades to the default (persisted); a forward exits 1 and changes nothing.
 section "§3l unknown preset keyword [gui — needs WindowServer]"
 pass=0; fail=0
 RP="$PWD/tmp/qa-unknown-preset"; rm -rf "$RP"; mkdir -p "$RP"
@@ -913,7 +913,7 @@ if [ -n "$launcher_resident" ]; then
   echo "  NOTE [singleton=true (pid ${launcher_resident% }): §6 stops only what it started, so it ran nothing]"
 elif [ "$RUN_LAUNCHER" = 1 ]; then
   section "§6 launcher wrapper + singleton [launcher]"
-  # Cleanup signals only pids from `started` replies, each re-checked as /CoAwake first..
+  # Cleanup signals only pids from `started` replies, each re-checked as /CoAwake first.
   started_pids=""
   # Its own state sandbox: the instances started here persist settings on exit.
   rm -rf tmp/qa-launcher-state; mkdir -p tmp/qa-launcher-state

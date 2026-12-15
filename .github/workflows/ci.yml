@@ -6,11 +6,8 @@
 #                        deterministic on any runner. Red = merge blocked. Deliberately thin: every
 #                        other behavioral check drives the real binary, which needs a status item, so
 #                        it lives in the gui tier (see ADLC.md § 3).
-#   gui   (best-effort)  §3/§3a–§3i launch, Keep Awake, persistence, geometry, freeze, thermal ·
-#                        §5 reader readouts · §4 error paths. Boot NSApplication + NSStatusItem,
-#                        so they need a WindowServer session. Hosted runners are not guaranteed one,
-#                        so this job is informational (continue-on-error) — it never blocks merge.
-#   NOT in CI (manual)   §6 launcher/singleton (needs no resident instance) and the menu walk. Run locally
+#   NOT in CI            the gui tier (needs a WindowServer session; hosted runners have none), §6
+#                        launcher/singleton (needs no resident instance) and the menu walk. Run locally
 #                        when ADLC.md § 4 says (the launcher tier, --all, NOTEs and runs nothing when singleton=true).
 name: CI
 
@@ -38,12 +35,3 @@ jobs:
         run: swift --version
       - name: QA core tier (headless-safe)
         run: tests/qa.sh --core
-
-  gui:
-    name: gui (launch + error paths — best-effort, needs WindowServer)
-    runs-on: macos-14
-    continue-on-error: true   # hosted runners may be headless; do not block merge on this
-    steps:
-      - uses: actions/checkout@v4
-      - name: QA gui tier
-        run: tests/qa.sh --gui
