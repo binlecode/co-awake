@@ -61,7 +61,11 @@ done
 mkdir -p tmp                 # tmp/ is gitignored; a fresh checkout (CI) won't have it
 mkdir -p tmp/qa-default-state
 rm -rf tmp/qa-default-state/*
-export CO_AWAKE_STATE_FILE="$PWD/tmp/qa-default-state/state.json"
+# The run-wide sandbox: every launch writes here unless a case points somewhere narrower. A case that
+# changes either variable restores it from these, never unsets it (an unset reaches the real files).
+QA_DEFAULT_STATE="$PWD/tmp/qa-default-state/state.json"
+export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
+export CO_AWAKE_LOG_FILE="$PWD/tmp/qa-default-state/co-awake.log"
 BIN=./tmp/awake-check
 GIF="$PWD/gifs/totoro.gif"
 total_fail=0
@@ -477,10 +481,15 @@ section "§3c status item geometry & stability [gui — needs WindowServer]"
 pass=0; fail=0
 SG="$PWD/tmp/qa-slots-state.json"
 gk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
+# The value must actually change for the width to be tested: an idle CPU can read the same percent on
+# every tick (seen 2026-12-14: 3 ticks, 1 reading). A one-core `yes` started 3s into the 7s window
+# moves the reading; it is killed by the pid started here.
 slots(){
   printf '{"version":1,"settings":{"displayMode":"value"}}' > "$SG"
+  (sleep 3; exec yes) >/dev/null 2>&1 & load=$!
   CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$SG" \
     CO_AWAKE_EXIT_AFTER=7 $BIN --load-source cpu 2>&1 | grep '^SLOTS'
+  kill "$load" 2>/dev/null; wait "$load" 2>/dev/null
 }
 geom(){ awk '
   { n=split($0, f, /[][]/); icon=f[2];
@@ -1319,7 +1328,7 @@ else
 fi
 kill -CONT $young 2>/dev/null; wait $young 2>/dev/null
 wait $app
-unset CO_AWAKE_STATE_FILE CO_AWAKE_FORCE_BATTERY
+export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"; unset CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
 echo "  start (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
@@ -1486,6 +1495,9 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # Every pid a start below reports as `started` goes on this list, and the cleanup signals only these,
   # each re-checked to still be a /CoAwake process first (a pid that exited early may be reused).
   started_pids=""
+  # Its own state sandbox: the instances started here persist settings on exit.
+  rm -rf tmp/qa-launcher-state; mkdir -p tmp/qa-launcher-state
+  export CO_AWAKE_STATE_FILE="$PWD/tmp/qa-launcher-state/state.json"
   record_started(){
     last_started=$(printf '%s' "$1" | sed -n 's/.*"action":"started","pid":\([0-9][0-9]*\).*/\1/p')
     [ -n "$last_started" ] && started_pids="$started_pids $last_started"
