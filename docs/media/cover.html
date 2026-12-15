@@ -1329,7 +1329,8 @@
     mkStage.classList.toggle('light',mkAppearance==='light');
     // Swap to the black silhouette on a light bar — the white one is invisible there, which is the
     // whole reason every preset ships in both. The tints have two tones for the same reason.
-    var art='../gifs/running-horse-'+(mkAppearance==='dark'?'white':'black')+'.gif';
+    // Both names stay literal: the publish bundler collects GIFs by a static grep.
+    var art=mkAppearance==='dark'?'../gifs/running-horse-white.gif':'../gifs/running-horse-black.gif';
     for(var m=0;m<mkArt.length;m++){
       if(mkArt[m] && !mkArt[m].src.endsWith(art.slice(2))) mkArt[m].setAttribute('src',art);
     }
