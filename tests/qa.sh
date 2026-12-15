@@ -104,6 +104,8 @@ chk(){ [ "$2" = "$3" ] && { echo "  PASS [$1] rc=$3"; pass=$((pass+1)); } || { e
 $BIN --help >/dev/null 2>&1;                        chk "--help" 0 $?
 $BIN --width 2 >/dev/null 2>&1;                     chk "unknown flag rejected" 1 $?
 $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejected" 1 $?
+# A value flag with no value exits 1 before launching; bounded, so a broken parser fails instead of hanging.
+CO_AWAKE_EXIT_AFTER=2 $BIN --battery-threshold >/dev/null 2>&1; chk "a value flag with no value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
 # The launcher's forward-only run with nobody resident answers with the private status 3 and boots nothing.
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
