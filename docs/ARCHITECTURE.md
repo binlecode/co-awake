@@ -76,28 +76,8 @@ $$\text{slotLength} = \max\left(\text{menuBarHeight} \times \text{clamp}(\text{a
 
 On macOS 14+, the animation is driven by a `CADisplayLink` bound to the status item's button view (`NSView.displayLink(target:selector:)`). On older macOS releases, a 60 Hz fallback `Timer` (`Tuning.gameLoopFallbackInterval`) is used.
 
-```swift
-// Abridged from CoAwake.advanceFrames(now:) — elided: the empty-frames guard
-// and the first-tick latch (lastTickTime == 0 returns without advancing).
-let delta = now - lastTickTime
-lastTickTime = now
-// A backwards jump or a gap larger than maxFrameAdvanceDelta is DROPPED, not replayed and
-// not resynced here: the next tick simply resumes from the current frame.
-guard delta > 0, delta <= Tuning.maxFrameAdvanceDelta else { return }
+`advanceFrames(now:)` accumulates elapsed time and advances frames by each frame's own delay:
 
-accumulatedFrameTime += delta
-var advanced = false
-while true {
-    let baseDelay = baseDurations[frameIndex]                              // this frame's GIF delay
-    let requiredDelay = max(baseDelay / speedMultiplier, Tuning.minGifFrameDelay)
-    if accumulatedFrameTime >= requiredDelay {
-        accumulatedFrameTime -= requiredDelay
-        frameIndex = (frameIndex + 1) % baseDurations.count
-        advanced = true
-    } else { break }
-}
-if advanced { renderCurrentFrame() }                                        // layer.contents = image
-```
 
 - **Speed is a divisor on each frame's own delay**, not a multiplier on elapsed time, and the result
   floors at `Tuning.minGifFrameDelay` (0.02s) so a fast preset can't outrun the display link.
@@ -449,17 +429,7 @@ Only ONE representation is active at any time:
 - `.value`: Shows the live monospaced telemetry reading (e.g. `CPU 45%`). The game loop is stopped (0% CPU).
 - **Freeze Handoff:** Under system Reduce Motion with mode set to `.gif`, the item temporarily hands off to `.value` mode so the user receives live telemetry.
 
-```
-+-----------------------------------------------------------------------------------------------------------------------+
-|                                        Display Mode Architecture & Cost Matrix                                        |
-+----------------+-------------------+--------------------+------------------------+------------------------------------+
-| Mode           | CPU / GPU Cost    | CADisplayLink Loop | Visual Information     | Typical Engineering Scenario       |
-+----------------+-------------------+--------------------+------------------------+------------------------------------+
-| .gif (Default) | ~0.8% .. 1.3% CPU | Active (vsync 60Hz)| Ambient macro tempo    | Casual desk companion, macro load  |
-| .trace         | ~0.1% .. 0.2% CPU | 100% STOPPED       | 24s sparkline (12 bars)| Build / compile burst diagnosis    |
-| .value         | ~0.1% .. 0.2% CPU | 100% STOPPED       | Instant precise reading| Minimalist instrument reading      |
-+----------------+-------------------+--------------------+------------------------+------------------------------------+
-```
+Measured cost: `.gif` ~0.8–1.3% CPU with the 60 Hz loop running; `.trace` and `.value` ~0.1–0.2% with it stopped.
 
 **Cost reduction mechanism:** In both `.trace` and `.value` modes, `syncGameLoopRunning()` stops `CADisplayLink` entirely and `updateDisplaySlot()` detaches `animationView` and `countdownLabel` from `statusItem.button.subviews` (preventing AppKit `NSStatusItem` replicant snapshot passes from dirtying layer-backed subviews during or after Screen Sharing / multi-display sessions). The application drops into a pure kernel-scheduled sleep state, waking only on the 2.0s telemetry timer for ~0.3ms to take one sample and refresh the slot image or label when changed (skipping closed-menu `NSMenuItem` selection-state rebuilds). Mode `.trace` renders a 45 pt fixed-width 12-bar mini sparkline (`Tuning.labelChartWidth`), mapping each bar to one sample tick ($12 \times 2.0\text{s} = 24\text{s}$ history window) using CoreGraphics in under 0.05 ms, and guards `button.image` replacement behind `TraceRenderSignature` (quantized half-point bar heights, appearance, tint, and countdown) so steady-state ticks trigger zero `CA::Transaction` or `NSStatusItem` replicant redraws.
 
@@ -819,22 +789,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 `snapshot` (§ 4.7) answers for the machine. It cannot answer for *this app*: a snapshot is stateless and knows no other process, so nothing could ask whether an instance was already resident or whether the Mac was being held awake and for how much longer. `status` is that question, and only that one — the readers are not on this path at all.
 
-```
-+-----------------------------------------------------------------------------------------------+
-|                                    Headless Query Pathways                                    |
-+---------------------------------------------------------------+-------------------------------+
-| Property / Dimension          | snapshot (Hardware Telemetry) | status (Process/Hold State)   |
-+---------------------------------------------------------------+-------------------------------+
-| Target Entity                 | The Machine                   | The App                       |
-| Query Engine                  | TelemetryCore                 | StatusReport                  |
-| Backing Subsystems            | Mach, IOKit, SMC, IOReport    | ProcessProbe, StateStore      |
-| Latency Profile               | ~290 ms (two-pass delta)      | < 10 ms (point probe)         |
-| state.json Access             | None (neither read nor write) | Read-only (skipped if no pid) |
-| Output Format                 | Single line JSON (units)      | Single line JSON (status)     |
-| Unavailable Fields            | Absent keys (never null or 0) | Absent keys (never null or 0) |
-| Exit Codes                    | 0: valid, 1: usage, 2: no bin | 0: answered, 1: usage, 2: no  |
-+---------------------------------------------------------------+-------------------------------+
-```
+`status` is a point probe (<10 ms) that reads `state.json` only when an instance is found; `snapshot` is a ~290 ms two-sample delta that never touches it. Both emit one JSON line with absent keys for unknowns.
 
 
 **Sources.** `StatusReport` reads two things and writes neither: the process table, through `ProcessProbe.newestMatch`, and the state file, through `StateStore.load()`. The probe's needle is the running binary's **own executable name** rather than a hardcoded literal. The question is whether a second copy of *this* binary is up, which is also what makes a test build answer for the instances a test started instead of for the one installed on the machine. `newestMatch` already scopes to the calling uid — the same boundary as the launcher's singleton guard (§ 2) — and skips the caller's own pid.
@@ -1075,9 +1030,7 @@ structure, titles and enablement. It does **not** prove the selection dot (a cus
 the mark char is empty and is printed verbatim), VoiceOver speech or keyboard reach; walk those by hand
 and record them. Run it, and any hand-started instance, with an isolated `CO_AWAKE_STATE_FILE`.
 
-| Proposal | Decision | Why Not | Protected Invariant | Re-Proposal Condition |
-|---|---|---|---|---|
-| A `CO_AWAKE_LOG_MENU` hook (or a first-row field on `LOG_AWAKE`) so `qa.sh` can assert menu structure | NOT ADOPTED | A new or widened hook is an interface change to the observability set. What it would close is narrow: first-row text and nesting, whose underlying effects are already asserted. | The hook set stays minimal, read-only and non-writing. | A first-row or submenu text regression ships with `qa.sh` all green, or CI without TCC must assert the first row's text. |
+- Declined: A `CO_AWAKE_LOG_MENU` hook (or a first-row field on `LOG_AWAKE`) so `qa.sh` can assert menu structure. A new or widened hook is an interface change to the observability set. Reopen when: A first-row or submenu text regression ships with `qa.sh` all green, or CI without TCC must assert the first row's text.
 
 **`tests/qa.sh --all` is not in the default release run.** The launcher's guard matches any
 `/CoAwake` binary, so a resident instance (the login item) would answer every start §6 makes. §6
