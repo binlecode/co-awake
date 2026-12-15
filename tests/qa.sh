@@ -952,8 +952,15 @@ else
     # wants to know the same thing.
     untils=$(echo "$out" | grep -o 'until [0-9:]*' | sort -u | wc -l | tr -d ' ')
     ticks=$(echo "$out" | grep -c 'until ')
-    mk "the release time does not slide forward each tick ($ticks ticks, $untils distinct)" \
-       "$([ "${ticks:-0}" -ge 2 ] && [ "${untils:-9}" = 1 ] && echo 1 || echo 0)" "raw:\n$out"
+    # Fewer than 2 sampled ticks cannot observe a slide (a loaded machine can starve the fixture's
+    # window, seen 2026-12-14: 1 of 3 ticks): an unanswered question, NOTE, not a FAIL. More than one
+    # distinct time across ticks is the slide itself and stays a FAIL.
+    if [ "${ticks:-0}" -lt 2 ]; then
+      echo "  NOTE [release-time stability unverifiable: the fixture's hold was sampled on ${ticks:-0} tick(s), need 2]"
+    else
+      mk "the release time does not slide forward each tick ($ticks ticks, $untils distinct)" \
+         "$([ "${untils:-9}" = 1 ] && echo 1 || echo 0)" "raw:\n$out"
+    fi
   fi
   wait $probe_pid 2>/dev/null
 
@@ -1612,11 +1619,11 @@ if [ "$host_state_before" != "$host_state_after" ]; then
   if [ -n "$resident" ]; then
     echo "    a CoAwake instance is resident now (pid $resident) — likely its own write; re-run with it stopped to rule QA in or out"
   else
-    echo "    no CoAwake instance resident now — if none ran during QA, a test escaped its CO_AWAKE_STATE_FILE sandbox"
+    echo "    no CoAwake instance resident now — if none ran during QA, a test escaped its CO_AWAKE_STATE_FILE or CO_AWAKE_LOG_FILE sandbox"
   fi
   total_fail=$((total_fail+1))
 else
-  echo "  PASS Q2 host-state sentinel: host state directory untouched"
+  echo "  PASS Q2 host-state sentinel: real state directory and detached-launch log untouched"
 fi
 
 if [ "$total_fail" = 0 ]; then echo "QA: ALL PASS"; exit 0
