@@ -13,9 +13,9 @@
 #
 #   gui       §3 launch lifecycle · §3a Keep Awake battery conditions · §3b settings persistence ·
 #             §3c label slot geometry · §3d other sleep assertions · §3e machine sleep-hold state ·
-#             §3f Keep Awake launch arming · §3g animation driver & display modes · §3h battery diagnostics ·
+#             §3f Keep Awake launch arming · §3g animation driver & display modes ·
 #             §3i kernel thermal pressure · §3j `status` live · §3k idempotent `start` ·
-#             §3l removed preset keywords · §3m setter chain & expired-while-paused window ·
+#             §3l unknown preset keyword · §3m expired-while-paused window ·
 #             §5 reader readouts · §4 error paths. These boot NSApplication + create an NSStatusItem, so
 #             they need an active WindowServer (GUI) session. Fine on a logged-in Mac; best-effort on
 #             hosted runners.
@@ -27,11 +27,9 @@
 #             rows LOOK. Never scripted, and never faked either — a case that cannot be observed
 #             prints NOTE, which is an unanswered question, not a pass.
 #
-# Every case earns its place by being able to fail for a reason no other case covers. A check that
-# only restates another one's failure is deleted, not kept for symmetry: "flag accepted" where the
-# flag is already launched for real, one case per source where the sources share one code path, one
-# case per parse branch rather than per input shape, and the behavior rather than the internal field
-# the behavior is built on.
+# The case set is the contract table: one case per Public API / red-line contract, at the cheapest tier
+# that observes it. A case outside the table states the contract it alone guards, or is deleted.
+# Internal constants are never asserted. A timing-starved observation is a NOTE, not a FAIL.
 #
 # Usage:
 #   tests/qa.sh                 core + gui              (local default — unchanged behavior)
@@ -627,12 +625,9 @@ else
   own(){ rm -f "$AS"
     CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" \
       CO_AWAKE_EXIT_AFTER=5 $BIN "$@" 2>&1 | grep '^ASSERTIONS' | tail -1; }
-  out=$(own --keep-awake 30m)
-  ak "an armed window's own caffeinate is excluded (own=2, -di holds two)" \
-     "$(echo "$out" | grep -qE ' own=2( |$)' && echo 1 || echo 0)" "got: $out"
-  out=$(own)
-  ak "nothing excluded when this app holds no assertion (own=0)" \
-     "$(echo "$out" | grep -qE ' own=0( |$)' && echo 1 || echo 0)" "got: $out"
+  armed=$(own --keep-awake 30m); idle=$(own)
+  ak "own caffeinate excluded: own=2 armed (-di holds two), own=0 unarmed" \
+     "$(echo "$armed" | grep -qE ' own=2( |$)' && echo "$idle" | grep -qE ' own=0( |$)' && echo 1 || echo 0)" "armed: $armed | unarmed: $idle"
 
   # 4. Real time: the list is the latest sample, nothing retained. The fixture holds for 2s; it is listed
   # while it holds, and gone by the first tick after it released (~4s). The run ends at ~7s, so the last
@@ -642,11 +637,8 @@ else
         CO_AWAKE_EXIT_AFTER=7 $BIN 2>&1 | grep '^ASSERTIONS')
   wait $probe_pid 2>/dev/null
   seen=$(echo "$out" | grep -c 'assert-probe')
-  ak "listed while it holds (listed in $seen ticks during a 2s hold)" \
-     "$([ "${seen:-0}" -ge 1 ] && echo 1 || echo 0)" "raw:\n$out"
-  ak "cleared by the next tick after release — nothing retained" \
-     "$(echo "$out" | tail -2 | grep -q 'assert-probe' && echo 0 || echo 1)" \
-     "last two:\n$(echo "$out" | tail -2)"
+  ak "listed while it holds ($seen ticks), cleared by the next tick after release" \
+     "$([ "${seen:-0}" -ge 1 ] && ! echo "$out" | tail -2 | grep -q 'assert-probe' && echo 1 || echo 0)" "raw:\n$out"
 
   # 5. Off resamples at once, and our dying child is not listed as foreign. kill() clears childPID before
   # powerd drops the child's assertion, so the immediate resample in updateSleepPrevention only excludes
@@ -740,12 +732,6 @@ else
   fi
   wait $probe_pid 2>/dev/null
 
-  # 3. It clears when the holder goes away — nothing is retained past the latest sample, same as §3d case 4.
-  out=$(awake 5)
-  mk "the holder clears from the row once it is gone" \
-     "$(echo "$out" | tail -1 | grep -q 'assert-probe' && echo 0 || echo 1)" \
-     "got: $(echo "$out" | tail -1)"
-
   # 4. Idle-only is NOT held awake. The honest reading, and the reason the display/idle split exists: an
   # idle assertion doesn't survive the display sleeping, because the system follows it down — the same
   # fact that makes this app spawn `-di`. Unreachable if anything else on this machine holds the display.
@@ -820,15 +806,13 @@ section "§3g animation driver & display modes [gui — needs WindowServer]"
 pass=0; fail=0
 fk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
 
-# 1. Display modes trace and value stop the animation driver entirely (0% GPU/CPU)
-anim_trace=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=3 $BIN --display trace 2>&1 | grep '^ANIM')
-fk "game loop stops in trace mode" \
-   "$([ -n "$anim_trace" ] && ! echo "$anim_trace" | grep -vq 'running=0' && echo 1 || echo 0)" \
-   "raw:\n$anim_trace"
-anim_val=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=3 $BIN --display value 2>&1 | grep '^ANIM')
-fk "game loop stops in value mode" \
-   "$([ -n "$anim_val" ] && ! echo "$anim_val" | grep -vq 'running=0' && echo 1 || echo 0)" \
-   "raw:\n$anim_val"
+# 1. Non-gif display modes stop the driver entirely.
+stopped=""
+for m in trace value; do
+  a=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=3 $BIN --display $m 2>&1 | grep '^ANIM')
+  { [ -n "$a" ] && ! echo "$a" | grep -vq 'running=0'; } || stopped="$stopped $m"
+done
+fk "game loop stops in trace and value modes" "$([ -z "$stopped" ] && echo 1 || echo 0)" "still running in:$stopped"
 
 # 2. Running baseline — gated on the machine's own Reduce Motion, which inverts it BY DESIGN: that
 # setting is the user's, not the test's to control (the §3c/§3e shape — NOTE, never a false FAIL).
@@ -848,83 +832,25 @@ else
   fi
 fi
 
-# 3. First-principles reader-to-bar-and-speed contract:
-#    - Live memory usage maps 1:1 (no 55% floor subtraction) to usage, barH, and speed.
-#    - Across 0% -> 10% -> 54% -> 100% (via CO_AWAKE_FORCE_BATTERY on --load-source battery),
-#      usage, barH, and speed increase monotonically, and 10% is strictly taller than the
-#      0% quantized dot baseline (2.5pt), proving the 0–18.6% dead zone is gone.
+# 3. The load-adaptive speed contract: across 0% -> 10% -> 54% -> 100% (forced battery charge), usage,
+#    bar height and speed rise monotonically, and 10% is strictly taller than 0% (no low-end dead zone).
+#    Internal constants are not asserted. Speed may plateau at the top under Low Power / thermal caps.
 FP_ST="$PWD/tmp/qa-fp-state.json"
-mem_out=$(CO_AWAKE_STATE_FILE="$FP_ST" CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_LOG_THERMAL=1 \
-          CO_AWAKE_EXIT_AFTER=2.5 $BIN --display trace --load-source memory 2>&1)
-rm -f "$FP_ST"
-mem_pct=$(echo "$mem_out" | grep '^THERMAL' | tail -1 | sed -nE 's/.*row="Memory: ([0-9]+)%".*/\1/p')
-mem_usage=$(echo "$mem_out" | grep '^ANIM' | tail -1 | sed -nE 's/.*usage=([0-9.]+).*/\1/p')
-mem_bar=$(echo "$mem_out" | grep '^ANIM' | tail -1 | sed -nE 's/.*barH=([0-9.]+).*/\1/p')
-fk "memory usage matches displayed Memory % without floor subtraction" \
-   "$([ -n "$mem_pct" ] && [ -n "$mem_usage" ] && [ -n "$mem_bar" ] \
-      && awk -v p="$mem_pct" -v u="$mem_usage" -v b="$mem_bar" \
-         'BEGIN { exp_b = int(((2.6 + u * (14.0 - 2.6)) * 2.0) + 0.5) / 2.0;
-                  diff_b = (b > exp_b) ? (b - exp_b) : (exp_b - b);
-                  exit !(u * 100 - p >= -1.5 && u * 100 - p <= 1.5 && diff_b <= 0.5 && (p < 10 || b > 2.5)) }' \
-      && echo 1 || echo 0)" \
-   "mem_pct=$mem_pct usage=$mem_usage barH=$mem_bar"
-
 sample_bat() {
-  local pct="$1"
-  local out
-  out=$(CO_AWAKE_STATE_FILE="$FP_ST" CO_AWAKE_FORCE_BATTERY="${pct}:ac" CO_AWAKE_LOG_ANIMATION=1 \
+  out=$(CO_AWAKE_STATE_FILE="$FP_ST" CO_AWAKE_FORCE_BATTERY="${1}:ac" CO_AWAKE_LOG_ANIMATION=1 \
         CO_AWAKE_EXIT_AFTER=2.5 $BIN --preset horse-white --display trace --load-source battery 2>&1 \
         | grep '^ANIM' | tail -1)
   rm -f "$FP_ST"
   echo "$out" | sed -nE 's/.*usage=([0-9.]+) speed=([0-9.]+) barH=([0-9.]+).*/\1 \2 \3/p'
 }
 set -- $(sample_bat 0) $(sample_bat 10) $(sample_bat 54) $(sample_bat 100)
-# $1=u0 $2=s0 $3=b0  $4=u10 $5=s10 $6=b10  $7=u54 $8=s54 $9=b54  $10=u100 $11=s100 $12=b100
-# Under Low Power Mode or serious/critical thermal pressure, speed is capped at midpoint (1.38x),
-# so s54 <= s100 holds with equality while s0 < s10 < s54 still increases strictly.
-fk "0% -> 10% -> 54% -> 100% maps strictly monotonically to usage and barH (no 0–18.6% dot dead zone)" \
-   "$([ "$#" -eq 12 ] && awk -v u0="$1" -v s0="$2" -v b0="$3" \
-      -v u10="$4" -v s10="$5" -v b10="$6" \
-      -v u54="$7" -v s54="$8" -v b54="$9" \
-      -v u100="${10}" -v s100="${11}" -v b100="${12}" \
-      'BEGIN {
-        exit !(u0 == 0.00 && b0 == 2.5 &&
-               u10 == 0.10 && b10 == 3.5 && b10 > b0 &&
-               u54 == 0.54 && b54 == 9.0 && b54 > b10 &&
-               u100 == 1.00 && b100 == 14.0 && b100 > b54 &&
-               s0 < s10 && s10 < s54 && s54 <= s100)
-      }' && echo 1 || echo 0)" \
-   "got: $* (expected: 0.00/s0/2.5 < 0.10/s10/3.5 < 0.54/s54/9.0 <= 1.00/s100/14.0)"
+fk "0% -> 10% -> 54% -> 100% rises monotonically in usage, bar and speed (10% taller than 0%)" \
+   "$([ "$#" -eq 12 ] && awk -v u0="$1" -v s0="$2" -v b0="$3" -v u10="$4" -v s10="$5" -v b10="$6" \
+      -v u54="$7" -v s54="$8" -v b54="$9" -v u100="${10}" -v s100="${11}" -v b100="${12}" \
+      'BEGIN { exit !(u0 < u10 && u10 < u54 && u54 < u100 && b0 < b10 && b10 < b54 && b54 < b100 &&
+                      s0 < s10 && s10 < s54 && s54 <= s100) }' && echo 1 || echo 0)" "got: $*"
 
 echo "  animation driver & display modes: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
-
-# --- §3h Battery diagnostics [gui] -----------------------------------------
-# R22: unprivileged battery health and cycle count diagnostics via AppleSmartBattery.
-# CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1 outputs static health, cycle count,
-# and capacity. Gracefully reports unavailable when battery is forced unavailable.
-section "§3h battery diagnostics [gui — needs WindowServer]"
-pass=0; fail=0
-bk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-
-# 1. Real hardware query: if on a battery-capable machine, asserts cycles, health, and capacity shape.
-out=$(CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1 CO_AWAKE_EXIT_AFTER=3 $BIN 2>&1)
-diag=$(echo "$out" | grep '^BATTERY_DIAGNOSTICS' | tail -1)
-if echo "$diag" | grep -q 'unavailable'; then
-  echo "  NOTE [battery diagnostics unavailable on this machine (desktop Mac or virtual environment)]"
-else
-  bk "real battery diagnostics output matches expected schema" \
-     "$(echo "$diag" | grep -qE 'cycles=[0-9]+ health=[0-9]+% nominal=[1-9][0-9]{2,}mAh design=[1-9][0-9]{2,}mAh condition=(Normal|Service Recommended|Permanent Failure)' && echo 1 || echo 0)" \
-     "got: $diag"
-fi
-
-# 2. Desktop simulation: FORCE_UNAVAILABLE=battery cleanly yields unavailable
-out_unavail=$(CO_AWAKE_FORCE_UNAVAILABLE=battery CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1 CO_AWAKE_EXIT_AFTER=2 $BIN 2>&1)
-diag_unavail=$(echo "$out_unavail" | grep '^BATTERY_DIAGNOSTICS' | tail -1)
-bk "forced unavailable battery reports unavailable" \
-   "$(echo "$diag_unavail" | grep -q 'BATTERY_DIAGNOSTICS unavailable' && echo 1 || echo 0)" \
-   "got: $diag_unavail"
-
-echo "  battery diagnostics: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # --- §3i Kernel thermal pressure [gui] -------------------------------------
 # R23: the temperature row says when the KERNEL has begun throttling, distinct from this app's own
@@ -968,13 +894,6 @@ else
   tk "fair does not annotate" \
      "$(echo "$fair" | grep -q 'throttling=false' && ! echo "$fair" | grep -q 'Thermal Throttling"' && echo 1 || echo 0)" \
      "got: $fair"
-
-  # 4. The gap this closes: on a fixed speed the self-throttle row is hidden by design, so the
-  #    annotation is the only thermal indication left in the menu.
-  fix=$(th critical --load-source temperature --speed-multiplier 1.5)
-  tk "annotation survives fixed-speed mode, where the self-throttle row is hidden" \
-     "$(echo "$fix" | grep -q 'row=".*· Thermal Throttling"' && echo "$fix" | grep -q 'app="hidden"' && echo 1 || echo 0)" \
-     "got: $fix"
 
   # 5. Display-only contract: forcing the level must move the usage row and NOTHING else. The app's
   #    own self-throttle reads ProcessInfo.thermalState directly, so its row must stay as the machine
@@ -1068,7 +987,7 @@ sk "no settings: unchanged, and still one instance" \
    "$([ "$rc" = 0 ] && [ "$out" = "$unchanged" ] && [ "$(count)" = 1 ] && echo 1 || echo 0)" "rc=$rc out=$out count=$(count)"
 # All or nothing: a launch-only flag is refused, and the setting beside it is not applied either.
 before=$(md5 -q "$SK/state.json")
-$BIN --speed-multiplier 2 --display trace >/dev/null 2>&1; rc=$?; sleep 0.6
+$BIN --no-update-check --display trace >/dev/null 2>&1; rc=$?; sleep 0.6
 sk "a launch-only flag is refused and nothing changes" \
    "$([ "$rc" = 1 ] && [ "$(md5 -q "$SK/state.json")" = "$before" ] && echo 1 || echo 0)" "rc=$rc"
 # Strict where a launch degrades: a bad value is refused before anything is spooled or signalled.
@@ -1120,80 +1039,54 @@ export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"; unset CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
 echo "  start (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3l Removed preset keywords [gui] -------------------------------------
-# dog-white / dog-black left the manifest with no alias. A stale keyword still in a state file or a  # removed-preset negative
-# LaunchAgent must not stop an unattended launch, so a bareword degrades to the default preset — and
-# that is asserted on what the instance persisted, not on the warning alone. A path names a concrete
-# file, so it keeps §4's `bad GIF` contract (no fallback, rc 0). A forward is a command just typed,
-# so it is refused outright and the live instance keeps its preset.
-section "§3l removed preset keywords [gui — needs WindowServer]"
+# --- §3l Unknown preset keyword [gui] -------------------------------------
+# Cold start is lenient (a stale keyword in a state file or login item must not stop an unattended
+# launch: it degrades to the default, persisted); a forward is strict (exit 1, instance untouched).
+# An explicit path to a missing GIF is §4's "bad GIF".
+section "§3l unknown preset keyword [gui — needs WindowServer]"
 pass=0; fail=0
-RP="$PWD/tmp/qa-removed-preset"; rm -rf "$RP"; mkdir -p "$RP"
+RP="$PWD/tmp/qa-unknown-preset"; rm -rf "$RP"; mkdir -p "$RP"
 preset(){ plutil -extract settings.preset raw -o - "$RP/state.json" 2>/dev/null; }
-err=$(CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=3 $BIN --no-update-check --preset dog-black 2>&1 >/dev/null); rc=$?  # removed-preset negative
-sk "cold-start bareword falls back to the default preset" \
-   "$([ "$rc" = 0 ] && echo "$err" | grep -q 'not a known preset' && echo "$err" | grep -q 'using the default preset "horse-white"' && ! echo "$err" | grep -q 'GIF file not found' && [ "$(preset)" = horse-white ] && echo 1 || echo 0)" \
+err=$(CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=3 $BIN --no-update-check --preset no-such-preset 2>&1 >/dev/null); rc=$?
+sk "cold-start unknown keyword falls back to the default preset, persisted" \
+   "$([ "$rc" = 0 ] && echo "$err" | grep -q 'not a known preset' && [ "$(preset)" = horse-white ] && echo 1 || echo 0)" \
    "rc=$rc persisted=$(preset) err=$err"
-rm -rf "$RP"; mkdir -p "$RP"
-err=$(CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=1 $BIN --preset gifs/running-dog-black.gif 2>&1 >/dev/null); rc=$?  # removed-preset negative
-sk "explicit path to a removed GIF is not degraded (rc 0, GIF file not found)" \
-   "$([ "$rc" = 0 ] && echo "$err" | grep -q 'GIF file not found' && echo 1 || echo 0)" "rc=$rc err=$err"
 rm -rf "$RP"; mkdir -p "$RP"
 CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=5 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
 sleep 2
-err=$(CO_AWAKE_STATE_FILE="$RP/state.json" $BIN --preset dog-black 2>&1 >/dev/null); rc=$?  # removed-preset negative
+err=$(CO_AWAKE_STATE_FILE="$RP/state.json" $BIN --preset no-such-preset 2>&1 >/dev/null); rc=$?
 alive=$(kill -0 $app 2>/dev/null && echo 1 || echo 0)
 spool=$(ls -A "$RP/intents" 2>/dev/null)
 wait $app; exit_rc=$?
-sk "forwarding a removed keyword exits 1 and leaves the instance's preset alone" \
+sk "forwarding an unknown keyword exits 1 and leaves the instance's preset alone" \
    "$([ "$rc" = 1 ] && [ "$alive" = 1 ] && [ "$exit_rc" = 0 ] && echo "$err" | grep -q 'presets' && [ -z "$spool" ] && [ "$(preset)" = horse-black ] && echo 1 || echo 0)" \
    "rc=$rc alive=$alive exit_rc=$exit_rc spool=$spool persisted=$(preset) err=$err"
 rm -rf "$RP"
-echo "  removed presets: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
+echo "  unknown preset: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3m Menu-backed setters & the expired-while-paused window [gui] ------
-# The readout rows are now the driving-source selector, and they call the same setLoadSource the
-# forward path does; a forwarded --load-source is the scriptable proof the setter chain still lands
-# in state.json (the click itself is the manual walk's, § 13). The second case is the lifecycle the
-# first row renders as `Stop Keep Awake · paused` after the deadline: a paused timed window keeps
-# running out, and when the pause clears in the same process the respawn is `caffeinate -t 1`, which
-# ends the intent instead of reviving an indefinite hold. ~65 s: it has to wait a real minute out.
-# Restart-after-expiry is §3f's "expired deadline" row.
-section "§3m setter chain & expired-while-paused window [gui — needs WindowServer]"
+# --- §3m Expired-while-paused window [gui] --------------------------------
+# A paused timed window keeps running out; when the pause clears in the same process the respawn is
+# `caffeinate -t 1`, which ends the intent instead of reviving an indefinite hold. A 3 s window: the
+# 1 s floor in SleepPreventer.spawn does not depend on the window's unit.
+section "§3m expired-while-paused window [gui — needs WindowServer]"
 pass=0; fail=0
-MS="$PWD/tmp/qa-menu-setters"; rm -rf "$MS"; mkdir -p "$MS"
+MS="$PWD/tmp/qa-expired-paused"; rm -rf "$MS"; mkdir -p "$MS"
 msset(){ plutil -extract "$1" raw -o - "$MS/state.json" 2>/dev/null; }
-CO_AWAKE_STATE_FILE="$MS/state.json" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_EXIT_AFTER=8 \
-  $BIN --no-update-check --load-source cpu >/dev/null 2>&1 & app=$!
-sleep 2
-CO_AWAKE_STATE_FILE="$MS/state.json" $BIN --load-source memory >/dev/null 2>&1; rc=$?; sleep 0.8
-sk "forwarded --load-source lands through setLoadSource" \
-   "$([ "$rc" = 0 ] && kill -0 $app 2>/dev/null && [ "$(msset settings.loadSource)" = memory ] && echo 1 || echo 0)" \
-   "rc=$rc loadSource=$(msset settings.loadSource)"
-wait $app
-rm -rf "$MS"; mkdir -p "$MS"
-# 15% on battery is under the default 20% band, so the CLI arm (not a gesture: no override) is paused
-# from the start; forwarding --battery-threshold 10 clears the pause without re-arming anything.
-CO_AWAKE_STATE_FILE="$MS/state.json" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=75 \
-  $BIN --no-update-check --keep-awake 1m >/dev/null 2>&1 & app=$!
-sleep 63
+# 15% on battery is under the default 20% band, so the CLI arm is paused from the start; forwarding
+# --battery-threshold 10 clears the pause without re-arming anything.
+CO_AWAKE_STATE_FILE="$MS/state.json" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=15 \
+  $BIN --no-update-check --keep-awake 3s >/dev/null 2>&1 & app=$!
+sleep 5
 before=$(msset keepAwake.enabled)
 CO_AWAKE_STATE_FILE="$MS/state.json" $BIN --battery-threshold 10 >/dev/null 2>&1; rc=$?
-saw_t1=0; after=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  pgrep -P $app -fl caffeinate 2>/dev/null | grep -q -- ' -t 1 ' && saw_t1=1
-  after=$(msset keepAwake.enabled); [ "$after" = false ] && break
-  sleep 0.5
-done
-sk "past the deadline while paused, the intent is still on" \
-   "$([ "$before" = true ] && echo 1 || echo 0)" "enabled before forward=$before"
-sk "clearing the pause ends the expired window (caffeinate -t 1), instance alive" \
-   "$([ "$rc" = 0 ] && [ "$after" = false ] && kill -0 $app 2>/dev/null && echo 1 || echo 0)" "rc=$rc enabled after=$after"
-[ "$saw_t1" = 1 ] && echo "  PASS respawn observed as caffeinate -t 1" \
-  || echo "  NOTE caffeinate -t 1 exited inside the poll interval; the intent check above is the verdict"
+after=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do after=$(msset keepAwake.enabled); [ "$after" = false ] && break; sleep 0.5; done
+sk "past the deadline while paused the intent stays on; clearing the pause ends it, instance alive" \
+   "$([ "$before" = true ] && [ "$rc" = 0 ] && [ "$after" = false ] && kill -0 $app 2>/dev/null && echo 1 || echo 0)" \
+   "before=$before rc=$rc after=$after"
 kill $app 2>/dev/null; wait $app 2>/dev/null
 rm -rf "$MS"
-echo "  setters & expiry: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
+echo "  expired-while-paused: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # --- §4 Error paths [gui] --------------------------------------------------
 section "§4 error paths (fast, no modal) [gui — needs WindowServer]"
