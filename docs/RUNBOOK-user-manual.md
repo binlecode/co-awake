@@ -279,7 +279,7 @@
 - **`0` 是真实读数**：`swap_mibs: 0.00` 表示没在换页 —— 这些都是测出来的 0，不是占位。
 - **按键名读取**：`v` 是唯一必有字段（契约版本）；以后可能新增字段，消费方应忽略不认识的键。
 
-**单位从键名后缀读**：`_pct` 百分比 · `_mibs` MiB/s · `_gbps` GB/s · `_c` 摄氏度 · `_w` 瓦 · `_a` 安培 · `fan_rpm` 每风扇一项的转速列表。完整字段表与每个键的读数来源见 [ARCHITECTURE §4.7](ARCHITECTURE.md#47-telemetry-core--the-snapshot-command)。
+**单位从键名后缀读**：`_pct` 百分比 · `_mibs` MiB/s · `_gbps` GB/s · `_c` 摄氏度 · `_a` 安培 · `fan_rpm` 每风扇一项的转速列表。完整字段表与每个键的读数来源见 [ARCHITECTURE §4.7](ARCHITECTURE.md#47-telemetry-core--the-snapshot-command)。
 
 ---
 
