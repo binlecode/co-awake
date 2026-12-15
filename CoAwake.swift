@@ -614,7 +614,7 @@ private enum Tuning {
 
     // Opacity when Keep Awake is ARMED but nothing of ours is holding — a suspended child (R7). Fainter
     // than the foreign tone, which is what makes brightness monotonic in how much hold there is; see
-    // keepAwakeTint for the full precedence. Deliberately the user's own tint dimmed, never an
+    // keepAwakeTint for the full precedence. Deliberately our own tone dimmed, never an
     // amber/warning colour: alarm is the wrong register for this app (the same discipline that keeps the
     // machine row from claiming the Mac won't sleep), and a sixth colour would collide with the palette.
     //
@@ -637,12 +637,11 @@ private enum Tuning {
     static let keepAwakeBarPausedAlpha: CGFloat = 0.22
 
     // Keep Awake timed release. The preset windows offered in the Keep Awake submenu (seconds), plus
-    // the bounds for a custom "__ hr __ min" entry. Biased toward multi-hour unattended runs — the
+    // the --keep-awake cap. Biased toward multi-hour unattended runs — the
     // window exists so a Mac left working overnight sleeps on its own once the time budget is up.
     // `caffeinate -t` performs the release; nothing here polls for expiry.
     static let keepAwakeDurations: [TimeInterval] = [30 * 60, 60 * 60, 2 * 60 * 60, 4 * 60 * 60, 8 * 60 * 60]
     static let keepAwakeMaxHours = 24
-    static let keepAwakeMaxMinutes = 59
 
     // Selection-mark dot size, as a fraction of the menu font's cap height (the same font the
     // disclosure header draws its ▸ at), so the dot reads at that toggle's scale rather than the
@@ -724,10 +723,6 @@ private enum MenuTitle {
     // "Memory Pressure:"); the usage prefix is the bare "<Source>:" for every source.
     static let memoryPressurePrefix = "Memory Pressure"
     static func statePrefix(for source: LoadSource) -> String { "\(source.menuTitle) State" }
-
-    // Speed multiplier. Bare prefix stored once; the qualified forms (auto/fixed) derive from it so
-    // the placeholder ("Speed Multiplier: --") and the refresh ("Speed Multiplier (auto: …)") share
-    // a base and can't drift.
 
     // Self-throttle line.
     static let slowingAnimation = "Slowing animation"
@@ -3083,7 +3078,6 @@ private final class IOReportClient {
     typealias CreateSamplesDelta = @convention(c)
         (CFDictionary, CFDictionary, CFTypeRef?) -> Unmanaged<CFDictionary>?
     typealias ChannelGetString = @convention(c) (CFDictionary) -> Unmanaged<CFString>?
-    typealias SimpleGetIntegerValue = @convention(c) (CFDictionary, Int32) -> Int64
     typealias StateGetCount = @convention(c) (CFDictionary) -> Int32
     typealias StateGetNameForIndex = @convention(c) (CFDictionary, Int32) -> Unmanaged<CFString>?
     typealias StateGetResidency = @convention(c) (CFDictionary, Int32) -> Int64
@@ -3101,8 +3095,6 @@ private final class IOReportClient {
     fileprivate let createSamples: CreateSamples
     fileprivate let createSamplesDelta: CreateSamplesDelta
     private let channelNameOf: ChannelGetString
-    private let unitLabelOf: ChannelGetString
-    private let integerValueOf: SimpleGetIntegerValue
     private let stateCountOf: StateGetCount
     private let stateNameOf: StateGetNameForIndex
     private let stateResidencyOf: StateGetResidency
@@ -3118,8 +3110,6 @@ private final class IOReportClient {
               let createSamples = entry("IOReportCreateSamples", CreateSamples.self),
               let createSamplesDelta = entry("IOReportCreateSamplesDelta", CreateSamplesDelta.self),
               let channelName = entry("IOReportChannelGetChannelName", ChannelGetString.self),
-              let unitLabel = entry("IOReportChannelGetUnitLabel", ChannelGetString.self),
-              let integerValue = entry("IOReportSimpleGetIntegerValue", SimpleGetIntegerValue.self),
               let stateCount = entry("IOReportStateGetCount", StateGetCount.self),
               let stateName = entry("IOReportStateGetNameForIndex", StateGetNameForIndex.self),
               let stateResidency = entry("IOReportStateGetResidency", StateGetResidency.self) else {
@@ -3130,8 +3120,6 @@ private final class IOReportClient {
         self.createSamples = createSamples
         self.createSamplesDelta = createSamplesDelta
         self.channelNameOf = channelName
-        self.unitLabelOf = unitLabel
-        self.integerValueOf = integerValue
         self.stateCountOf = stateCount
         self.stateNameOf = stateName
         self.stateResidencyOf = stateResidency
@@ -3173,14 +3161,6 @@ private final class IOReportClient {
 
     func name(of row: NSDictionary) -> String? {
         channelNameOf(row as CFDictionary)?.takeUnretainedValue() as String?
-    }
-
-    func unit(of row: NSDictionary) -> String {
-        (unitLabelOf(row as CFDictionary)?.takeUnretainedValue() as String?) ?? ""
-    }
-
-    func integerValue(of row: NSDictionary) -> Int64 {
-        integerValueOf(row as CFDictionary, 0)
     }
 
     // A state channel's residency histogram, in channel order — the order carries meaning for the
@@ -4189,7 +4169,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var runnerGifDisplayItem: NSMenuItem!
     private var traceChartPresetItem: NSMenuItem!
     private var liveValuePresetItem: NSMenuItem!
-    // Keep Awake tint submenu items
     // "Battery Release Threshold ▸" submenu: Keep Awake's battery release threshold.
     private var batteryThresholdMenuItem: NSMenuItem!
     private var batteryThresholdItems: [NSMenuItem] = []
@@ -4232,8 +4211,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // Every hardware reading the app has, behind one owner (see TelemetryCore).
     private let telemetry = TelemetryCore()
     private var activeLoadSource: LoadSource
-    // Polling mode: when true, every available reader is sampled each tick even when the menu is closed;
-    // when false, inactive readers are only sampled while the menu is open (preserving the self-throttle ethos).
     // Last memory-pressure level seen from the dispatch source. Cached because there is no
     // synchronous getter for memory pressure; it is event-only, read by memoryPressureText().
     private var memoryPressureLevel: DispatchSource.MemoryPressureEvent = .normal
@@ -4358,9 +4335,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // recycling, because kqueue holds the process rather than the number). The 2s tick re-checks
     // liveness as a fallback for the case this can't cover: a source that failed to register at all.
     private var keepAwakeProcessSource: DispatchSourceProcess?
-    // Keep-awake bar tint, user-selectable via the Keep Awake submenu. Menu-only (no CLI/env), but
-    // persisted: it is cosmetic and carries no sleep consequence, so it is restored unconditionally
-    // at launch even when the saved window isn't.
     // Updated by the IOKit power-source notification. `nil` on a desktop Mac (no battery) or a failed
     // read, so battery is never a disengage trigger there. Carries the charge FIGURE, not just a
     // low/not-low flag, because the paused menu row shows the percentage — and batteryMonitor can't
@@ -5758,10 +5732,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
     }
 
-    // Merged Keep Awake radio group (Off + one row per tint). Off is marked when caffeinate is disabled;
-    // otherwise the active color's row is marked. All rows are always available (pure colors / off), so
-    // no isEnabled dance is needed. Keyed on the toggle intent (isEnabled), not the transient running
-    // state, so a condition-suspended caffeinate still shows its color as the chosen option.
     // The machine's actual sleep-hold state, derived from our own child plus the assertion monitor's
     // filtered list. This is the THIRD of three questions in this feature, and the only one that had no
     // surface until now:
@@ -6645,7 +6615,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // Store fresh counter baselines for readers that haven't been sampled while inactive, so their
     // first real delta once the menu opens is measured over a single tick, not the whole dormant gap.
-    // elapsed=nil → each delta reader (cpu/gpu/network/disk/ane/bandwidth) stores its baseline and
+    // elapsed=nil → each delta reader (cpu/gpu/network/disk/bandwidth) stores its baseline and
     // warms up on the next 2s tick; instantaneous readers (memory/fan/battery/temperature) are point
     // reads, so this refreshes them immediately.
     private func primeInactiveSources() {
@@ -7290,12 +7260,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Single entry point for the power / thermal / battery observers. Keeps the two concerns
-    // independent: the speed recompute keeps its auto-speed guard (it no-ops before
-    // the first sample), while sleep prevention must run
-    // unconditionally so it can still DISENGAGE in those cases — so it does NOT piggyback on the
-    // guarded recompute.
+    // independent: the speed recompute no-ops before the first sample, while sleep prevention must
+    // run unconditionally so it can still DISENGAGE then — so it does NOT piggyback on the recompute.
     private func conditionsDidChange() {
-        reevaluateSpeedForCurrentConditions()   // existing, guarded (auto-speed only)
+        reevaluateSpeedForCurrentConditions()   // no-op before the first sample
         updateSleepPrevention()                 // unguarded (always applies keep-awake conditions)
     }
 

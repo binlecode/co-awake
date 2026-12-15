@@ -67,6 +67,7 @@ export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
 export CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
 # Per-run name: every probe's needle is the binary's own name, so concurrent runs cannot see each other.
 BIN=./tmp/awake-check-$$
+trap 'rm -f "$BIN"' EXIT   # an interrupted run leaves no per-run binary
 GIF="$PWD/gifs/totoro.gif"
 total_fail=0
 
@@ -459,6 +460,16 @@ rm -f "$ST"; arm;                     ck "absent = no child"      EMPTY     "$CH
 rm -f "$ST"; arm --keep-awake banana; ck "bad value: no child, warns" "Unrecognized --keep-awake" "$([ -z "$CHILD" ] && cat "$ERR")"
 # Flag over env: one function (fromEnvironment) serves every variable.
 rm -f "$ST"; CO_AWAKE_KEEP_AWAKE=45m arm --keep-awake 10m; ck "flag beats env" "-t 600" "$CHILD"
+# Each Public API env var takes effect on its own (D14). Settings: what the instance persists.
+envbad=""
+for kv in "CO_AWAKE_PRESET=horse-black:settings.preset:horse-black" "CO_AWAKE_LOAD_SOURCE=memory:settings.loadSource:memory" "CO_AWAKE_BATTERY_THRESHOLD=10:settings.batteryThreshold:0.1"; do
+  assign=${kv%%:*}; rest=${kv#*:}; key=${rest%%:*}; want=${rest#*:}
+  rm -f "$ST"; env "$assign" CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_EXIT_AFTER=0.4 $BIN --no-update-check >/dev/null 2>&1
+  got=$(plutil -extract "$key" raw -o - "$ST" 2>/dev/null)
+  [ "$got" = "$want" ] || awk -v g="$got" -v w="$want" 'BEGIN{exit !(g ~ /^[0-9.]+$/ && g-w < 0.0005 && w-g < 0.0005)}' \
+    || envbad="$envbad ${assign%%=*}(got=${got:-none})"
+done
+rm -f "$ST"; CO_AWAKE_KEEP_AWAKE=45m arm; echo "$CHILD" | grep -q -- '-t 2700' || envbad="$envbad CO_AWAKE_KEEP_AWAKE"
 # Round trip: the REMAINDER resumes, never a fresh 1800 (an absolute deadline is persisted).
 rm -f "$ST"; arm --keep-awake 30m
 arm; secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
@@ -499,6 +510,9 @@ secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
 sleep 600 >/dev/null 2>&1 & TPID=$!
 rm -f "$ST"; arm --keep-awake-pid 999999
                                          ck "dead pid: no child, warns" "Unrecognized --keep-awake-pid" "$([ -z "$CHILD" ] && cat "$ERR")"
+rm -f "$ST"; CO_AWAKE_KEEP_AWAKE_PID=$TPID arm
+{ echo "$CHILD" | grep -q -- '-di -w' && ! echo "$CHILD" | grep -q -- '-t '; } || envbad="$envbad CO_AWAKE_KEEP_AWAKE_PID"
+ck "each env var takes effect (PRESET, LOAD_SOURCE, BATTERY_THRESHOLD, KEEP_AWAKE, KEEP_AWAKE_PID)" EMPTY "$envbad"
 # The pid is the more specific intent: it beats a window (no -t) and says so. It is resolved after
 # --keep-awake regardless of argv order, so one order is enough.
 rm -f "$ST"; arm --keep-awake 30m --keep-awake-pid $TPID
@@ -1151,8 +1165,6 @@ for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:
     # Degrees Celsius, a third shape — neither a percent nor a rate, so `%` above rejects it. The
     # reader drops any sensor outside 1…125 °C, which is what makes 1-3 digits a true bound here.
     deg)  bad=$(echo "$labels" | grep -vE "^$tag +[0-9]{1,3}°$") ;;
-    # Watts, one decimal. A power-gated Neural Engine reads a true 0.0, so the low end is not a
-    # warm-up artifact; the width ceiling is realistic rather than true, so digits are not bounded.
     # GB/s, one decimal, and the only label that spells its unit out — so the unit is part of the
     # shape here, not an implied one.
     gbps) bad=$(echo "$labels" | grep -vE "^$tag +[0-9]+\.[0-9] GB/s$") ;;
@@ -1206,6 +1218,10 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # the instance itself).
   out=$(CO_AWAKE_EXIT_AFTER=90 ./awake --load-source memory 2>/dev/null)
   record_started "$out"; victim=$last_started
+  case "$out" in
+    *"\"log\":\"$QA_DEFAULT_LOG\""*) echo "  PASS detached launch logs to CO_AWAKE_LOG_FILE" ;;
+    *) echo "  FAIL detached launch log path (want $QA_DEFAULT_LOG, got: $out)"; total_fail=$((total_fail+1)) ;;
+  esac
   [ -n "$victim" ] || { echo "  FAIL victim launch (want a started reply, got: $out)"; total_fail=$((total_fail+1)); }
   sleep 2
 
