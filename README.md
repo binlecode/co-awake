@@ -269,7 +269,7 @@ tests/qa.sh --help
 
 | Tier | Sections | Needs a GUI session? | Role |
 |---|---|---|---|
-| `core` | §1 build (warning-clean) · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets` · §2d pre-push hook fixtures | No | Primary gate — must pass before a release; headless-safe |
+| `core` | §1 build (warning-clean) · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets` | No | Primary gate — must pass before a release; headless-safe |
 | `gui` | §3 launch lifecycle · §3a–§3i Keep Awake / persistence / status item geometry / sleep assertions / animation driver / kernel thermal · §3j `status` and §3k idempotent `start` against a live instance · §5 reader readouts · §4 error paths | Yes (WindowServer) | Local only — needs a logged-in Mac; not run in CI |
 | `--all` | adds §6 launcher + singleton (signals only its own pids; NOTE when singleton=true) | — | Manual — run locally before a release |
 

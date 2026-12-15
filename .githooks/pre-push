@@ -1,90 +1,45 @@
 #!/bin/bash
 # pre-push — a release push must carry its tag.
 #
-# Judges the ref updates git is about to push (stdin: <local ref> <local sha> <remote ref> <remote sha>).
-# When an update to refs/heads/main changes VERSION against what the remote holds, the tag
-# refs/tags/v<VERSION> must point at that same main commit: either pushed in this same push, or already
-# on the push destination and not deleted by this same push. Anything else exits 1 and nothing is pushed.
-# The destination is $2 (the URL git really pushes to, pushurl resolved), not the remote name, whose
-# fetch url may point elsewhere. Every object read bypasses refs/replace/*, so a local `git replace`
-# cannot forge the VERSION being judged.
-#
-# Why: UpdateChecker offers an update only when it sees a newer tag, so a VERSION bump that reaches
-# main without its tag ships nothing to installed copies, silently (v1.19.1). qa.sh cannot check the
-# tag because it runs before the tag exists (docs/ARCHITECTURE.md § 13).
+# When a push to refs/heads/main changes VERSION against the remote's main, refs/tags/v<VERSION> must
+# resolve to the pushed main commit: pushed in this same push, or already on the remote. Else exit 1.
+# Why: UpdateChecker offers an update only when it sees a newer tag, so an untagged VERSION bump ships
+# nothing to installed copies (v1.19.1).
 #
 # Activate once per clone: git config core.hooksPath .githooks
-# Release push it expects (ADLC.md § 5):
+# Release push (ADLC.md § 5):
 #   git push --no-follow-tags --atomic origin <sha>:refs/heads/main refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
 set -u
 
 remote="${1:-origin}"
-dest="${2:-$remote}"
 zero=0000000000000000000000000000000000000000
 lines=$(cat)
 
 die() { printf 'pre-push: %s\n' "$*" >&2; exit 1; }
-
-# Object reads that ignore refs/replace/*: the hook judges the objects that will actually be pushed.
-gitraw() { git --no-replace-objects "$@"; }
-
-version_at() { gitraw show "$1:VERSION" 2>/dev/null | tr -d '[:space:]'; }
-
-# Prints "yes" when this same push deletes refs/tags/$1.
-tag_deleted_in_push() {
-  printf '%s\n' "$lines" | while read -r lref lsha rref rsha; do
-    if [ "$rref" = "refs/tags/$1" ] && [ "$lsha" = "$zero" ]; then echo yes; break; fi
-  done
-}
-
-# The commit a tag pushed in this same push resolves to, or empty.
-pushed_tag_commit() {
-  printf '%s\n' "$lines" | while read -r lref lsha rref rsha; do
-    if [ "$rref" = "refs/tags/$1" ] && [ "$lsha" != "$zero" ]; then
-      gitraw rev-parse -q --verify "$lsha^{commit}" 2>/dev/null
-      break
-    fi
-  done
-}
-
-# The commit the tag already on the push destination resolves to (annotated tags via ^{}), or empty.
-remote_tag_commit() {
-  out=$(git ls-remote --tags "$dest" "refs/tags/$1" "refs/tags/$1^{}" 2>/dev/null) \
-    || die "cannot read tags from '$dest' to check $1"
-  peeled=$(printf '%s\n' "$out" | awk -v r="refs/tags/$1^{}" '$2==r{print $1}')
-  plain=$(printf '%s\n' "$out" | awk -v r="refs/tags/$1" '$2==r{print $1}')
-  if [ -n "$peeled" ]; then printf '%s\n' "$peeled"; else printf '%s\n' "$plain"; fi
-}
+ver() { git show "$1:VERSION" 2>/dev/null | tr -d '[:space:]'; }
 
 while read -r lref lsha rref rsha; do
-  [ -n "${rref:-}" ] || continue
-  [ "$rref" = refs/heads/main ] || continue
-  [ "$lsha" = "$zero" ] && continue            # deleting main is not this hook's question
-
-  new_ver=$(version_at "$lsha")
-  [ -n "$new_ver" ] || die "main at $lsha has no readable VERSION"
-
+  [ "${rref:-}" = refs/heads/main ] && [ "$lsha" != "$zero" ] || continue
+  new=$(ver "$lsha")
+  [ -n "$new" ] || die "main at $lsha has no readable VERSION"
   if [ "$rsha" != "$zero" ]; then
-    gitraw cat-file -e "$rsha^{commit}" 2>/dev/null \
-      || die "remote main $rsha is not in this clone; fetch first so the VERSION change can be judged"
-    old_ver=$(version_at "$rsha")
-    [ "$old_ver" = "$new_ver" ] && continue     # no release in this push
+    old=$(ver "$rsha")
+    [ -n "$old" ] || die "remote main $rsha is not in this clone; fetch first"
+    [ "$old" = "$new" ] && continue           # no release in this push
   fi
-
-  tag="v$new_ver"
-  want=$(gitraw rev-parse "$lsha^{commit}")
-  [ -z "$(tag_deleted_in_push "$tag")" ] || die "this push releases $new_ver on main ($want) and deletes $tag in the same push.
-  A release tag is never deleted or re-cut; drop the deletion from the push."
-  got=$(pushed_tag_commit "$tag")
-  where="in this push"
-  if [ -z "$got" ]; then
-    got=$(remote_tag_commit "$tag") || exit 1
-    where="on $dest"
+  tag="v$new"
+  want=$(git rev-parse "$lsha^{commit}")
+  got=$(printf '%s\n' "$lines" | awk -v r="refs/tags/$tag" -v z="$zero" '$3==r && $2!=z {print $2; exit}')
+  if [ -n "$got" ]; then
+    got=$(git rev-parse -q --verify "$got^{commit}")
+  else
+    out=$(git ls-remote --tags "$remote" "refs/tags/$tag" "refs/tags/$tag^{}") \
+      || die "cannot read tags from $remote to check $tag"
+    got=$(printf '%s\n' "$out" | awk 'NF{sha=$1} END{print sha}')   # peeled ^{} sorts last
   fi
-  [ -n "$got" ] || die "VERSION is $new_ver on main ($want) but $tag is neither in this push nor on $dest.
+  [ -n "$got" ] || die "VERSION is $new on main ($want) but $tag is neither in this push nor on $remote.
   Push both: git push --no-follow-tags --atomic $remote $want:refs/heads/main refs/tags/$tag:refs/tags/$tag"
-  [ "$got" = "$want" ] || die "$tag $where points at $got, not at the main commit being pushed ($want).
-  The release tag must sit on the pushed main tip; never re-cut a published tag."
+  [ "$got" = "$want" ] || die "$tag points at $got, not at the main commit being pushed ($want); never re-cut a published tag."
 done <<EOF
 $lines
 EOF

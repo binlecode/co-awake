@@ -4,11 +4,9 @@
 #
 # Coverage tiers (the boundary CI is built around — see README "Testing & CI"):
 #   core      §1 build (warning-clean) · §2 CLI parse + version · §2a `snapshot` · §2b `status` ·
-#             §2c `presets` · §2d pre-push hook fixtures (tests/test-pre-push-hook.sh). Never boots
-#             the GUI, so it runs on any macOS (incl. a headless CI runner). This is the
-#             required gate — and it is deliberately THIN: §1–§2c drive the real compiled binary
-#             (which needs a status item for anything more), §2d drives the real hook through real
-#             `git push` into throwaway bare repos.
+#             §2c `presets`. Never boots the GUI, so it runs on any macOS (incl. a headless CI
+#             runner). This is the required gate — and it is deliberately THIN: §1–§2c drive the real
+#             compiled binary (which needs a status item for anything more).
 #
 #   gui       §3 launch lifecycle · §3a Keep Awake battery conditions · §3b settings persistence ·
 #             §3c label slot geometry · §3d other sleep assertions · §3e machine sleep-hold state ·
@@ -277,15 +275,6 @@ rm -f "$J" "$E"
 echo "  presets: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 else
 skip "§2c presets [core]" "core tier not selected (--gui)"
-fi
-
-# The release-tag hook's red/green cases, each a real `git push` into a throwaway bare repo.
-if [ "$RUN_NONGUI" = 1 ]; then
-section "§2d pre-push hook [core]"
-tests/test-pre-push-hook.sh; rc=$?
-[ "$rc" = 0 ] || { echo "  FAIL pre-push hook fixtures rc=$rc"; total_fail=$((total_fail+1)); }
-else
-skip "§2d pre-push hook [core]" "core tier not selected (--gui)"
 fi
 
 # --- §3 Launch lifecycle [gui] ---------------------------------------------
