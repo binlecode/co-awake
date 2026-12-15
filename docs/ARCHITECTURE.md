@@ -26,7 +26,7 @@ The launcher dispatches `status` and `snapshot` straight to the binary and runs 
 ### Core Design Tenets & System Boundaries
 
 1. **Read-Only Telemetry & The Observer Principle:** The observer must never become the load. The application samples aggregate physical hardware capacity via $O(1)$ Mach and IOKit counters without modifying system governors or traversing per-PID task trees (§ 4.10). Rendering frame rate throttles down under thermal or battery strain (§ 5.2).
-2. **Zero-Xcode Single-File & Unbundled Binary:** The entire runtime resides in `CoAwake.swift` (~8.3k lines) compiled via `swiftc -O -strict-concurrency=complete`. Direct Mach-O execution avoids `.app` bundle complexity, code signature sealing that blocks in-place atomic recompilation, and Apple Developer notarization overhead (§ 2).
+2. **Zero-Xcode Single-File & Unbundled Binary:** The entire runtime resides in `CoAwake.swift`, compiled via `swiftc -O -strict-concurrency=complete`. Direct Mach-O execution avoids `.app` bundle complexity, code signature sealing that blocks in-place atomic recompilation, and Apple Developer notarization overhead (§ 2).
 3. **Pure User-Space & Kernel Lifetime Binding:** Every metric is collected via unprivileged Mach, IOKit, SMC, and IOReport interfaces. Sleep prevention is strictly bound to child process lifetimes (`caffeinate -di -w <pid>`), guaranteeing automatic kernel reclamation on termination and prohibiting persistent NVRAM mutations via root `pmset` (§ 7.5).
 4. **Jitter-Free Menu Bar Geometry:** Status item widths are strictly reserved using figure-space padding (U+2007) and monospaced tabular digits, preventing variable-width telemetry readings from triggering WindowServer lateral layout reflows (§ 6.1).
 5. **Single-Process, CLI-First Architecture:** Directly invokable via standard CLI argv with side-effect-free query paths (`snapshot`, `status`, `presets`) and an idempotent `start` that changes a running instance through a file spool and a signal (§ 8.4). Background daemon sockets, IPC servers, and embedded protocol parsers (e.g. MCP) are excluded, eliminating idle memory footprint and orphan socket hazards (§ 4.7, § 8.3).
@@ -121,24 +121,19 @@ CPU's P/E cluster split (§ 4.1). It is not a source, so it cannot drive the ani
   $$\text{currentUtilization} = \frac{\Delta \text{user} + \Delta \text{system} + \Delta \text{nice}}{\Delta \text{total}}$$
 
 **The P/E cluster split.** The same tick deltas, summed per cluster instead of per machine. It answers a
-different question from the figure above it: four saturated E-cores and four saturated P-cores both
-read 35% on an M4 Max, and they are different machine states with different thermal futures.
+different question from the figure above it: the same whole-machine figure can be saturated E-cores
+or saturated P-cores, two machine states with different thermal futures.
 
 The slice is by **published cluster membership**, never by index order. Each CPU appears in
 IODeviceTree as an `IOPlatformDevice` carrying `cluster-type` (`"E"` / `"P"`) alongside
 `logical-cpu-id`, which is the index into the Mach array; the map is read once, at the first sample.
 
-> Do **not** derive the grouping from `hw.perflevel<n>.logicalcpu` instead. Measured on an M4 Max,
-> `perflevel0` *is* Performance (12 cores) while the Mach index order is **E-first** (cpu0–3 are the
-> E cluster), so slicing the first `perflevel0` entries as P reports the E cluster's load as P. The
-> result is a plausible number that is wrong — the failure mode that survives review.
+> Do **not** derive the grouping from `hw.perflevel<n>.logicalcpu` instead. `perflevel0` is
+> Performance while the Mach index order is E-first, so slicing the first `perflevel0` entries as P
+> reports the E cluster's load as P — a plausible number that is wrong.
 
-Validated against IOReport's own per-core residency (group `CPU Stats`, subgroup
-`CPU Core Performance States`) read in the same window: under a pinned background-QoS load
-P 3.2% / E 100.0% here against P 3.6% / E 100.0% there, and under a plain spin P 68.4% / E 26.9%
-against P 68.6% / E 28.9%. Within a couple of points, for **no syscall at all** — which is why the
-split reads the array already in hand rather than opening a second IOReport subscription on the
-default source's every tick.
+The split reads the tick array already in hand rather than opening a second IOReport subscription
+(per-core residency) on every tick of the default source.
 
 A machine that publishes no cluster map (Intel, and anything else that answers none) has no split:
 the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The whole-machine figure is unaffected.
@@ -158,7 +153,7 @@ the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The wh
 `SMCClient` is a thread-safe singleton communicating with `AppleSMCKeysEndpoint` using the standard 80-byte `SMCKeyData` protocol structure.
 
 
-- **Binary Search Key Table Discovery:** Instead of sequential table scans (~600ms) or guesswork, `SMCClient.floatKeys(withPrefix:)` uses binary search across the ascending SMC key table (~20ms), discovering dynamic fan (`F{n}Ac`) and temperature (`Tp**` / `Te**`) keys across Intel and Apple Silicon chips.
+- **Binary Search Key Table Discovery:** Instead of a sequential table scan, `SMCClient.floatKeys(withPrefix:)` binary-searches the ascending SMC key table, discovering dynamic fan (`F{n}Ac`) and temperature (`Tp**` / `Te**`) keys across Intel and Apple Silicon chips.
 - **Die Temperature Mapping:** Reads hottest live cluster/core sensors (even-indexed `Tpx*` / `Tex*` live cluster maxima on M4+, excluding odd-indexed peak-hold registers `Tpx1/3/5/9/B/D` and `Tex1/3`; falling back to `Tp*a` / `Te*a` per-core sensors on M1–M3 and excluding synthetic `*x`/`*z`/`*b` offset keys). Mapped linearly across $0^\circ\text{C} \dots 100^\circ\text{C}$ (`Tuning.temperatureCeilingCelsius`):
   $$\text{loadFraction} = \text{clamp}\left(\frac{T_{\text{max}}}{100.0}, 0.0, 1.0\right)$$
 
@@ -187,8 +182,7 @@ bandwidth (`AMCC`, § 4.8).
   dyld shared cache; the symbols ship in `/usr/lib/libIOReport.dylib`.
 - **One binding, one subscription per reader.** `IOReportClient.shared` being non-nil *is* "the library
   is bound". Subscriptions are not shared: each is narrowed to its reader's rows, because the per-sample
-  cost is the kernel round trip over the subscribed set (~3 ms for one row against ~10 ms for the whole
-  `DCS BW` group).
+  cost is the kernel round trip over the subscribed set.
 - **Stateful delta sampling.** A subscription lives for the process, and a reading is the difference
   between two samples, so both readers warm up one tick.
 - **The subscribed-channels out-parameter is not optional.** Passing `nil` makes
@@ -224,10 +218,6 @@ The unprivileged readers used to run inside a status item, so the only consumer 
 | `TelemetryCore` | Every reader, its availability probe and its normalization, plus the per-source dispatch (`sampleSource(_:elapsed:)`, `isSourceAvailable(_:)`, `hasSample(_:)`, `currentLoad(_:)`) and one `snapshot()` returning physical units | Speed mapping, menu text, labels, Keep Awake, `state.json` — all `CoAwakeApp` |
 | `CoAwakeApp` | Everything on screen and every intent that persists; asks the core for readings | How a reading is taken — `TelemetryCore` |
 | `co-awake` (launcher) | Singleton guard, `compile_if_stale`, detach — for **`start` only** | Telemetry; and on the `snapshot` path, compiling anything |
-| Field projection / filtering | Caller piping to `jq` or JSON parsers | Not `snapshot` (no `--query`; rates require discrete delta window) |
-| Admission decisions | Caller's workload orchestrator applying thresholds | Not `snapshot` (no `--check`; thresholds belong to caller; keeps `CO_AWAKE_FORCE_THERMAL` display-only) |
-| Tool schema export | Calling agent harness native registry | Not `snapshot` (no `--tool-spec`; avoids duplicate schema drift without consumers) |
-| Unattended sleep hold for an agent's job | The agent, via `caffeinate -i -w <pid>` bound to its own job | Not this app. Keep Awake is a person's menu control with a 5% floor and a persisted intent; a headless job needs a hold whose lifetime is the job's PID, which the system tool already gives with no resident process. Reopen if an agent needs something `caffeinate` cannot express |
 
 The core never imports a display concept. It returns MB/s, GB/s, °C, RPM, %, A — never the 0..1 driver value. Normalization to 0..1 (§ 4.4) stays inside `sampleSource`, where a rate reader produces its own 0..1 fraction, and nothing in a snapshot reads it. The core also never touches `state.json`: a snapshot describes the machine, not this app's intent, and a second writer would break the single-writer model (§ 8.2).
 
@@ -242,7 +232,7 @@ The core never imports a display concept. It returns MB/s, GB/s, °C, RPM, %, A 
 | Side effects | None. No `NSApplication`, no status item, no `state.json` read or write, no `caffeinate`, no update check, no compile |
 | Concurrency | Safe while a GUI instance runs, and safe in parallel with itself. It holds nothing and writes nothing |
 | Exit | `0` a snapshot was printed (even if degraded) · `1` usage error · `2` binary not built (launcher only, names `build`) |
-| Latency | One process start plus one sampling window. ~290 ms wall measured on an M4 Max, dominated by the window |
+| Latency | One process start plus one sampling window (`Tuning.snapshotWindow`) |
 
 The rate readings (network, disk, swap, battery current) are counter deltas and do not exist at a single instant, so the path samples, waits `Tuning.snapshotWindow`, samples again against the *measured* gap, and prints. The budget is therefore a window, not a syscall: a sub-10 ms snapshot could only carry the point readings, and splitting the schema into fast keys and slow keys would be two schemas.
 
@@ -281,9 +271,12 @@ Precision follows the reader, not the field: percentages and °C carry one decim
 
 **Launcher dispatch.** `snapshot` goes to the binary ahead of both the singleton guard and `compile_if_stale`, with argv unchanged (the no-arguments rule is the binary's to enforce, since it owns the usage text). The source being newer than the binary is deliberately not consulted: a reading from the previous build is still a true reading, and compiling here would put a `swiftc` race back in front of the very guard that exists to prevent one (§ 2). A missing binary is one stderr line naming `build` and exit 2.
 
-**Headless is measured, not assumed.** The GPU (IOAccelerator), SMC and IOReport readers are kernel-side and were *expected* to answer with no WindowServer connection. `tests/qa.sh` §2a is what turns that into a measurement: it runs in the core tier, which never boots a GUI, and asserts the always-present keys are there rather than only that the JSON parses — a snapshot degrading to `{"v":N}` would otherwise pass "absent when unavailable" while telling the truth about nothing. The categorical keys are asserted the other way round: absence is a NOTE, a value outside the vocabulary is the failure.
+**Declined** (decision · why · reopen when):
 
-**Headless negative space.** `snapshot` emits the full JSON snapshot line exclusively. Single-field extraction (`--query`), admission gating (`--check`), and agent tool-schema export (`--tool-spec`) are explicitly declined: rate counters require a discrete integration window (querying $N$ fields costs $N \times 200\text{ ms}$ vs. single 200 ms `snapshot | jq`), admission thresholds belong to caller orchestrators, and static schema export introduces drift without active consumers. Re-proposal requires a caller environment that demonstrably cannot pipe stdout or an external agent harness that dynamically ingests CLI tool schemas.
+- `--query` field projection — declined: each call pays a full delta window; `snapshot | jq` pays one. Reopen when a caller cannot pipe stdout.
+- `--check` admission gate — declined: thresholds belong to the caller's orchestrator, and `CO_AWAKE_FORCE_THERMAL` stays display-only. Reopen when a caller cannot pipe stdout.
+- `--tool-spec` schema export — declined: a second schema drifts with no consumer. Reopen when an agent harness ingests CLI tool schemas dynamically.
+- A sleep hold for an agent's unattended job — not this app: `caffeinate -i -w <pid>` bound to the job's PID needs no resident process, while Keep Awake is a person's menu control with a 5% floor. Reopen when an agent needs something `caffeinate` cannot express.
 
 ### 4.8 DRAM Bus Bandwidth (`BandwidthLoadMonitor`)
 
@@ -314,22 +307,17 @@ time it spent in each bandwidth bucket. Channels are the `AMCC…RD+WR` rows of 
   histogram is differenced — so the reader warms up one tick like every other delta source.
 - **Per-die means are summed, not pooled.** Each `AMCC` row is one controller; pooling their buckets
   into one mean would report a single die's rate as the whole chip's.
-- **Only `AMCC` rows are read.** The group is 94 channels of 32 buckets on an M4 Max, and the
-  per-agent rows beside it (`EACC`/`PACC`/`AGX`/`DISP…`) cap at the bottom bucket and cannot
-  attribute a high whole-chip rate. Subscribing to the one row also keeps the sample near
-  ~3 ms rather than the group's ~10 ms (§ 4.5).
+- **Only `AMCC` rows are read.** The per-agent rows beside them (`EACC`/`PACC`/`AGX`/`DISP…`) cap at
+  the bottom bucket and cannot attribute a high whole-chip rate, and subscribing to one row keeps the
+  sample cheap (§ 4.5).
 - **A silent histogram is no reading, not a zero.** Zero total residency returns `nil`, so the source
   reports unavailable rather than a confident 0.0 GB/s.
 
-**Normalization.** Unbounded, and the ceiling differs by an order of magnitude across chip tiers, so it maps statelessly through `Tuning.logScale` (`unit = 10.0 GB/s`, `ceiling = 999.9 GB/s`). Measured on an M4 Max: **16 GB/s** idle, **46–78** under ordinary desktop work, **335** under eight threads streaming buffers far larger than cache (the histogram's residency reaching its 480 GB/s bucket).
+**Normalization.** Unbounded, and the ceiling differs by an order of magnitude across chip tiers, so it maps statelessly through `Tuning.logScale` (`unit = 10.0 GB/s`, `ceiling = 999.9 GB/s`).
 
-**What is measured and not asserted.** The midpoint weighting is verified by the idle-vs-loaded pair
-above, not by `tests/qa.sh`: its failure signature is an idle bus pinned near a bucket edge, which
-only separates from a true reading on a machine held idle — something a QA run on a working desktop
-cannot arrange. The suite asserts what it honestly can (the key's presence and a plausible range) and
-says so where it stops.
-
-> When benchmarking memory bus throughput under load, synthetic buffer copy loops must actively read destination memory back; otherwise, compiler dead-store elimination at `-O2` removes the memory writes, leaving threads spinning in CPU cache over an idle memory bus.
+**Not asserted: the midpoint weighting.** Its failure signature, an idle bus pinned near a bucket edge,
+separates from a true reading only on a machine held idle, which a QA run on a working desktop cannot
+arrange; `tests/qa.sh` asserts the key's presence and a plausible range.
 
 ### 4.9 GPU Utilization (`GPULoadMonitor`)
 
@@ -352,15 +340,13 @@ sub-millisecond point-read spikes of `IOAccelerator`'s `Device Utilization %` an
 
 ### 4.10 Telemetry Scope & Negative Space
 
-The telemetry engine strictly measures whole-system unprivileged physical capacity. Proposed extensions outside this scope are governed by the following negative boundaries:
+The telemetry engine measures whole-system unprivileged physical capacity. Declined (decision · why · reopen when):
 
-| Excluded Telemetry Area | Boundary & Canonical Owner | First-Principles Rationale & Re-Proposal Condition |
-|---|---|---|
-| Per-process task table (`--proc-list`) | `top`, `ps`, Activity Monitor | Violates self-throttling; Mach task walks consume 1–3% CPU, turning observer into load (§ 1). Re-propose only with a concrete user decision unanswerable by whole-machine capacity or `top`/`ps`. |
-| External metric polling (custom JSON) | External monitoring tools | Dilutes kernel/Mach/IOKit/SMC core; introduces schema debt and unverified failure modes. Re-propose only with evidence that kernel hardware telemetry is fundamentally inadequate. |
-| GPU & SoC package power rails | `CPULoadMonitor`, `GPULoadMonitor`, SMC temp | Energy Model channels nest arbitrarily across silicon; high collinearity with existing metrics (§ 4.5). Re-propose only with a clean, cross-generation Apple Silicon rail exposing package power without recursive channel parsing. |
-| Synthetic CPU frequency throttle % | `KernelThermalPressure` discrete levels | Apple Silicon CLPC does not publish frequency caps; percentage would be fabricated (§ 5.2). Intel unverified without hardware. Re-propose with verified physical readings on Intel Macs. |
-| Input-method (`SCIM_Extension`) health watch & auto-reset | `env-config` `keyboard-profile` (`status`, `reset-ime`) | Per-process actuator, not whole-machine telemetry. The symptom lives in the client↔extension XPC round trip; a hung or sync-blocked extension sleeps at 0% CPU, identical to idle, so no unprivileged reading predicts it and an automatic kill acts on a proxy. Untestable under zero-mock rules without killing the tester's IME. Re-propose with a logged dataset showing an unprivileged signal preceding user lag with usable precision, and a testable reset path without disrupting live sessions. |
+- Per-process task table (`--proc-list`) — declined: a Mach task walk turns the observer into load (§ 1); `top`, `ps` and Activity Monitor own it. Reopen when a user decision needs it that whole-machine capacity and `top`/`ps` cannot answer.
+- External metric polling (custom JSON) — declined: dilutes the kernel/Mach/IOKit/SMC core with schema debt and unverified failure modes. Reopen when kernel hardware telemetry is shown inadequate.
+- GPU & SoC package power rails — declined: Energy Model channels nest arbitrarily per chip and track the CPU, GPU and temperature readings already shown. Reopen when a cross-generation rail exposes package power without recursive channel parsing.
+- Synthetic CPU frequency throttle % — declined: Apple Silicon publishes no frequency cap, so a percentage would be fabricated (§ 5.2). Reopen with verified readings on Intel hardware.
+- Input-method (`SCIM_Extension`) health watch & auto-reset — declined: a per-process actuator, and a hung extension idles at 0% CPU, so no unprivileged reading predicts it; `env-config` `keyboard-profile` owns `status` / `reset-ime`. Reopen with a logged dataset showing an unprivileged signal preceding the lag, and a reset path testable without disrupting live sessions.
 
 ---
 
@@ -386,7 +372,7 @@ Occlusion stops the game loop, power or thermal pressure caps the speed, and Red
 
 **Kernel throttling is a separate fact from this self-throttling, and the menu states them separately.** `KernelThermalPressure` maps `ProcessInfo.thermalState` to a level and annotates the root *temperature* row with `· Thermal Throttling` at `.serious` / `.critical`, after the primary value (`Temperature: 72 °C · Thermal Throttling`, and after `parked` too). The sensor spread lives in `Diagnostics ▸` and is not repeated. Three constraints shape it:
 
-- **Level only, never a percentage.** Apple Silicon manages clocks on-die via CLPC and publishes no unprivileged frequency cap: `IOPMCopyCPUPowerStatus` answers `kIOReturnNotFound` (probed on M4 Max; `pmset -g therm` agrees). Intel's `CPU_Speed_Limit` is excluded from the build: no Intel hardware is available to this project, so both the IOKit read and the row it would annotate would ship unverified — and § 4.3's claim that `Tp**` discovery spans Intel is itself untested here (`floatKey` accepts only `flt `-typed keys, so an Intel Mac may answer with a different type rather than a different name). Deriving a percentage from a discrete level would be a fabricated reading.
+- **Level only, never a percentage.** Apple Silicon manages clocks on-die via CLPC and publishes no unprivileged frequency cap: `IOPMCopyCPUPowerStatus` answers `kIOReturnNotFound`. Intel's `CPU_Speed_Limit` is excluded from the build: no Intel hardware is available to this project, so both the IOKit read and the row it would annotate would ship unverified — and § 4.3's claim that `Tp**` discovery spans Intel is itself untested here (`floatKey` accepts only `flt `-typed keys, so an Intel Mac may answer with a different type rather than a different name). Deriving a percentage from a discrete level would be a fabricated reading.
 - **No new telemetry source, no new timer, no new sample.** It reads a property the app already observes, inline in `refreshMenuMetrics()` — so it is evaluated on that method's existing cadence (the 2s tick and `menuWillOpen`) and adds no cache, no timer of its own, and no IOKit call.
 - **`.fair` does not annotate.** That is headroom narrowing, not the kernel clocking anything down.
 
@@ -429,9 +415,7 @@ Only ONE representation is active at any time:
 - `.value`: Shows the live monospaced telemetry reading (e.g. `CPU 45%`). The game loop is stopped (0% CPU).
 - **Freeze Handoff:** Under system Reduce Motion with mode set to `.gif`, the item temporarily hands off to `.value` mode so the user receives live telemetry.
 
-Measured cost: `.gif` ~0.8–1.3% CPU with the 60 Hz loop running; `.trace` and `.value` ~0.1–0.2% with it stopped.
-
-**Cost reduction mechanism:** In both `.trace` and `.value` modes, `syncGameLoopRunning()` stops `CADisplayLink` entirely and `updateDisplaySlot()` detaches `animationView` and `countdownLabel` from `statusItem.button.subviews` (preventing AppKit `NSStatusItem` replicant snapshot passes from dirtying layer-backed subviews during or after Screen Sharing / multi-display sessions). The application drops into a pure kernel-scheduled sleep state, waking only on the 2.0s telemetry timer for ~0.3ms to take one sample and refresh the slot image or label when changed (skipping closed-menu `NSMenuItem` selection-state rebuilds). Mode `.trace` renders a 45 pt fixed-width 12-bar mini sparkline (`Tuning.labelChartWidth`), mapping each bar to one sample tick ($12 \times 2.0\text{s} = 24\text{s}$ history window) using CoreGraphics in under 0.05 ms, and guards `button.image` replacement behind `TraceRenderSignature` (quantized half-point bar heights, appearance, tint, and countdown) so steady-state ticks trigger zero `CA::Transaction` or `NSStatusItem` replicant redraws.
+**Cost reduction mechanism:** In both `.trace` and `.value` modes, `syncGameLoopRunning()` stops `CADisplayLink` entirely and `updateDisplaySlot()` detaches `animationView` and `countdownLabel` from `statusItem.button.subviews` (preventing AppKit `NSStatusItem` replicant snapshot passes from dirtying layer-backed subviews during or after Screen Sharing / multi-display sessions). The application drops into a pure kernel-scheduled sleep state, waking only on the 2.0s telemetry timer to take one sample and refresh the slot image or label when changed (skipping closed-menu `NSMenuItem` selection-state rebuilds). Mode `.trace` renders a 45 pt fixed-width 12-bar mini sparkline (`Tuning.labelChartWidth`), mapping each bar to one sample tick ($12 \times 2.0\text{s} = 24\text{s}$ history window) using CoreGraphics, and guards `button.image` replacement behind `TraceRenderSignature` (quantized half-point bar heights, appearance, tint, and countdown) so steady-state ticks trigger zero `CA::Transaction` or `NSStatusItem` replicant redraws.
 
 ### 6.2 Zero-Jitter Reservation Guarantee
 
@@ -480,8 +464,7 @@ plain click and the slot carries `handleStatusItemClick(_:)` the rest of the tim
   since macOS 11 and this build is gated warning-clean (`tests/qa.sh` § 1).
 - **No re-entrancy:** `NSStatusItem` intercepts `performClick` below target/action, so the popup does not
   re-invoke `handleStatusItemClick`. The button's target/action also survives attaching and detaching
-  `menu`, so there is nothing to re-wire — both verified against the real AppKit on macOS 26, not assumed
-  from the widely-copied idiom, which asserts the opposite.
+  `menu`, so there is nothing to re-wire.
 - **Two triggers, one path:** Option-click and the menu's first row both call `toggleKeepAwakeQuick()`.
   There is no second on/off implementation anywhere in the menu (§ 7.6).
 - **Modifier exclusivity:** the toggle requires *exactly* `.option` on `leftMouseUp`. Right-click and
@@ -501,7 +484,7 @@ plain click and the slot carries `handleStatusItemClick(_:)` the rest of the tim
 - **Keep Awake first row as an `NSSwitch` custom view** — declined. An `NSMenuItem` with a `view` leaves standard target/action dispatch and menu keyboard navigation (arrows + Return), does not close the menu on click, and needs a hand-written AX role — a second interaction model inside one menu. Reopen when: macOS ships a native, non-custom-view toggle menu item API.
 - **Hiding `Runner Preset ▸` outside GIF mode** — declined. `selectPreset` switches a non-GIF display back to `.gif`, so choosing a preset shows its effect at once. Reopen when: A preset must stop implying the display mode (e.g. presets start styling the trace).
 - **Disabling the busy update row with `isEnabled = false`** — declined; the row gets `action = nil` instead (§ 9.2). `infoMenu` and its submenus keep `autoenablesItems`, so AppKit recomputes enabled state from target/action every time a menu is shown or tracked and overwrites a hand-set `isEnabled`. Reopen when: The menu turns off `autoenablesItems`, or a second row needs phase-dependent enablement.
-- **Configurable refresh interval (`--sample-interval`, or 4s default)** — declined. Sampling only the active reader costs ~0.015% CPU at 2 s; 4 s would save ~0.008% of a core while doubling tempo lag. Reopen when: A measured workload demonstrates that the 0.015% background sampling duty cycle causes measurable battery regression or sleep-wake wake-lock regressions on an idle display.
+- **Configurable refresh interval (`--sample-interval`, or 4s default)** — declined. Sampling only the active reader at 2 s is already negligible, and 4 s doubles tempo lag. Reopen when: a measured workload shows the 2 s duty cycle costs battery on an idle display.
 
 ### 6.5 Dropdown Menu Layering
 
@@ -567,8 +550,6 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 
 ---
 
----
-
 ## 7. Integrated Sleep Prevention (`SleepPreventer`) & Assertion Monitor
 
 Arming spawns a `caffeinate` child bound to this process; the battery/thermal policy suspends it without dropping intent, and a clock expiry, Off, or the bound process exiting ends both (§ 7.1–7.4).
@@ -594,8 +575,7 @@ Reads machine-wide power management state via `IOPMCopyAssertionsByProcess`:
 - **Display vs Idle Classification:** Isolates display sleep assertions (`PreventUserIdleDisplaySleep`, `NoDisplaySleepAssertion`) from idle-only assertions.
 - **Machine Hold State (`AwakeHold`):** Determines if any external application is keeping the Mac awake, reporting holder name and scheduled release times in the menu.
 - **Holder rows, uncapped:** every filtered holder gets its own indented root row under the machine row
-  (§ 6.5) — `owner (display)`, `owner (idle ×2)`, … — with no row cap and no overflow line. The list is
-  0–2 entries in practice; a cap only ever hid the holder someone opened the menu to find.
+  (§ 6.5) — `owner (display)`, `owner (idle ×2)`, … — with no row cap and no overflow line: a cap only ever hid the holder someone opened the menu to find.
 - **3-Tier Visual Indicator** (`KeepAwakeTint`, the single source for tone *and* shape, in all three
   display modes):
   1. Full Tone ($1.0\alpha$), **solid** line: App's own sleep hold running.
@@ -716,12 +696,9 @@ to own a deadline event of its own during a pause — a change to this section's
 menu refresh function. Reopen when an expired-while-paused intent is observed to mislead a user or an
 agent reading `status`.
 
-**Verification boundary:** neither trigger is machine-testable here. Injecting a modified click or
-reading the first row's title needs Accessibility (TCC), and every observability hook in this project
-exists precisely to avoid requiring one. Their *effects* are covered — the arm and disarm paths are the
-same ones `tests/qa.sh` § 3a/§ 3f drive, and the paused / bound / expired-while-paused lifecycles are
-asserted on `LOG_AWAKE` and `state.json` — but the routing of Option-click, plain click and right-click,
-and the composed title, are hands-on checks in the manual walk (§ 13).
+**Verification boundary:** the routing of Option-click, plain click and right-click, and the composed
+first-row title, are not machine-testable: injecting a modified click or reading the title needs
+Accessibility (TCC), which no hook in this project requires. They are hands-on checks in the manual walk (§ 13).
 
 ---
 
@@ -783,13 +760,12 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 - **Fail-Silent:** Corrupt, missing, or unwritable files fall back to system defaults without surfacing dialogs.
 - **Atomic Persistence:** `data.write(to:options: .atomic)` — Foundation writes a temp file and renames it into place.
 - **Single-Writer Rule:** `persistState()` is the sole disk writer, assembling memory state atomically to avoid race conditions. There is one resident instance per user (§ 8.4), so there is one writer.
-- **Rename Migration:** On GUI launch only — never on the `status` path, which must stay read-only (§ 8.3) — `StateStore` moves a pre-rename `Application Support/menubar-load-runner/` directory into `co-awake/` when, and only when, the new directory is absent. Never merged, never repeated; failure stays fail-silent like everything else here.
 
 ### 8.3 The `status` Query
 
 `snapshot` (§ 4.7) answers for the machine. It cannot answer for *this app*: a snapshot is stateless and knows no other process, so nothing could ask whether an instance was already resident or whether the Mac was being held awake and for how much longer. `status` is that question, and only that one — the readers are not on this path at all.
 
-`status` is a point probe (<10 ms) that reads `state.json` only when an instance is found; `snapshot` is a ~290 ms two-sample delta that never touches it. Both emit one JSON line with absent keys for unknowns.
+`status` is a point probe that reads `state.json` only when an instance is found; `snapshot` is a two-sample delta that never touches it. Both emit one JSON line with absent keys for unknowns.
 
 
 **Sources.** `StatusReport` reads two things and writes neither: the process table, through `ProcessProbe.newestMatch`, and the state file, through `StateStore.load()`. The probe's needle is the running binary's **own executable name** rather than a hardcoded literal. The question is whether a second copy of *this* binary is up, which is also what makes a test build answer for the instances a test started instead of for the one installed on the machine. `newestMatch` already scopes to the calling uid — the same boundary as the launcher's singleton guard (§ 2) — and skips the caller's own pid.
@@ -806,17 +782,13 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **Why the hold is reported only beside a live instance.** `keepAwake.enabled` is intent and survives the process that wrote it (§ 8.2), so with nobody up the state file describes the last session. Publishing it then would be a claim about a hold nothing is holding, which is why the probe runs first and the file is read only after it finds someone.
 
-**What it deliberately does not report**, each because the honest answer is unavailable rather than merely unimplemented:
+**Not reported** (decision · why), each because the honest answer is unavailable rather than merely unimplemented:
 
-| Not reported | Why |
-|---|---|
-| `preset` · `load_source` | `Restarter.appArguments` rebuilds argv on the **restart** path only, so a preset or source changed from the menu is not in a running instance's argv until it restarts. Reading argv would report a value that was true at launch and is not true now |
-| The pid a `--keep-awake-pid` hold is bound to | That binding never reaches the state file by design (pids are recycled — § 7.4), so it is not visible across processes. The hold still reports `active`, with `remaining_s` absent |
-| Which of two same-named processes is the GUI one | A concurrent `snapshot` or `status` of the same binary is indistinguishable by executable name. Both really are this app, the window is sub-second, and closing it would mean reading every candidate's argv — accepted and recorded rather than paid for |
+- `preset` · `load_source` — argv is rebuilt only on restart (`Restarter.appArguments`), so a menu change is not in a running instance's argv; reading it would report a launch-time value.
+- The pid a `--keep-awake-pid` hold is bound to — that binding never reaches the state file (pids are recycled, § 7.4); the hold still reports `active` without `remaining_s`.
+- Which of two same-named processes is the GUI one — a concurrent `snapshot` or `status` of the same binary is indistinguishable by name for a sub-second window; closing it means reading every candidate's argv, accepted rather than paid for.
 
 **Launcher dispatch.** Handled by the same pre-guard, pre-compile dispatch as `snapshot` (§ 4.7), for the same reasons and with the same exit 2 for a binary that has not been built.
-
-**Verification.** `tests/qa.sh` §2b covers the core tier — the no-instance answer, exclusivity, and the untouched state file — and is deterministic even with a developer's own app running, because `$BIN` is a check build and the needle is the binary's own name. §3j covers the live half against a real instance: the pid matches the one the script started, a 30m window reports a remainder inside its bounds, an indefinite hold reports `active` with no `remaining_s`, and — after that instance exits with `enabled: true` still on disk — the query returns `{"running":false}` rather than the stale intent.
 
 ### 8.4 Idempotent `start` & Runtime Intent Forwarding
 
@@ -841,20 +813,18 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because its argv may be baked into a login item, and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
 
-**A spool, not one shared file.** Each forward writes its own file into `intents/` beside `state.json`, named by its send time in zero-padded nanoseconds (lexical order is send order), under a dot-name and then `rename(2)`'d in. One shared file would need a read-merge-write between concurrent forwarders, and a lock across processes is exactly what a daemon-free path lacks: three concurrent forwards against one merged file lost fields in 5 of 6 measured runs (2026-09-30). The resident takes each file by renaming it out of the spool *before* reading it, since a read followed by a delete loses a file written between the two.
+**A spool, not one shared file.** Each forward writes its own file into `intents/` beside `state.json`, named by its send time in zero-padded nanoseconds (lexical order is send order), under a dot-name and then `rename(2)`'d in. One shared file would need a read-merge-write between concurrent forwarders, and a lock across processes is exactly what a daemon-free path lacks. The resident takes each file by renaming it out of the spool *before* reading it, since a read followed by a delete loses a file written between the two.
 
 **`SIGUSR1` before anyone is listening.** The signal's default action terminates the process. Every entry path sets it to ignored as its first statement, so a process picked as the target while it is still booting — or one that is not a GUI at all — survives. The GUI drains the spool as soon as its dispatch source is live, so a forward that arrived during boot is applied, not lost. A file sent before the receiving process started (`sentAt` against `ProcessProbe.startTime`) was meant for an instance that has exited, and is discarded rather than applied to its successor.
 
 **Target: the oldest instance that started before the caller.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard, considering only candidates whose `p_starttime` (read from the same `KERN_PROC_UID` entry the tie-break uses) is strictly earlier than the caller's own. Oldest, because the transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` about to forward — are always younger than the menu-bar instance. Before the caller, because an instance that is itself still booting sees only such younger processes; adopting one forwards its own launch to a process that never listens, and the booting instance exits with nothing left resident. If the caller cannot read its own start time it cannot tell who is resident, so `start` exits 1 and starts or sends nothing.
 
-| Not covered | Why not | Protected invariant | Reopen when |
-|---|---|---|---|
-| Acknowledgement from the instance | A reply needs a second channel plus a caller-side timeout, or a socket. The only refusal left after sending is source availability, which `snapshot` already answers (the key is absent) | No listener, nothing left behind when a process dies | A caller must act on whether a live change landed, and `status` / `snapshot` cannot tell it |
-| A `stop` verb | `status` supplies the pid; the menu's Exit and `kill <pid>` cover it | Subtract before adding | An agent must release the app itself, not only Keep Awake |
-| Two `start`s in the same instant with nothing resident | Both pass the guard and both launch — the same window the guard always had, a few ms between `pgrep` and the new process appearing. Closing it needs a lock held across exec, which the daemon-free path does not have | Guard before compile | Observed in practice |
-| The launcher/binary race (exit 3) under test | Hitting the window on purpose needs a hook that delays the binary between the launcher's `pgrep` and its own probe — a hook that changes behaviour under test | No behaviour-changing test hooks | — |
+**Not covered** (decision · why · reopen when):
 
-**Verification.** `tests/qa.sh` §2: each retired spelling is refused with its replacement, and the forward-only run with nobody resident exits 3. §3k against a live check-build instance: a setting reaches the instance's own state file; a bare `start` is `unchanged` with one process; a launch-only flag leaves the state file byte-identical; a bad value spools nothing; three concurrent forwards all land; a forward into a booting instance is applied and the instance survives; a booting instance with a younger, frozen process of its own name alive boots instead of forwarding to it. §6: a second launcher `start` forwards without compiling, and `--foreground` is refused.
+- Acknowledgement from the instance — a reply needs a second channel and a caller-side timeout, and the only post-send refusal (source availability) `snapshot` already answers. Reopen when a caller must act on whether a live change landed and `status` / `snapshot` cannot tell it.
+- A `stop` verb — `status` supplies the pid; the menu's Exit and `kill <pid>` cover it. Reopen when an agent must release the app itself, not only Keep Awake.
+- Two `start`s in the same instant with nothing resident — both launch; closing the few-ms window between `pgrep` and the new process needs a lock held across exec, which the daemon-free path lacks. Reopen when observed in practice.
+- The launcher/binary race (exit 3) under test — hitting it on purpose needs a hook that changes behaviour under test. Not reopened.
 
 ---
 
@@ -892,9 +862,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
   (contains `/` or ends in `.gif`) names a concrete file and is never downgraded. A missing file takes
   the `GIF file not found` path through `showStartupErrorAndQuit()` (exit 0, `tests/qa.sh` § 4).
 
-| Proposal | Decision | Why Not | Protected Invariant | Re-Proposal Condition |
-|---|---|---|---|---|
-| Compatibility aliases mapping removed keywords to surviving presets | DECLINED | An alias is a second entry point, and it splits `presets` output (the valid set) from the keys actually accepted. The cold-start fallback already keeps unattended launches alive. | `presets` output is exactly the set of valid keys; no aliases. | A surviving caller cannot migrate its argv, and unattended launches are broken by the cold-start fallback. |
+- **Declined: compatibility aliases for removed keywords.** An alias is a second entry point and splits `presets` output from the keys actually accepted; the cold-start fallback already keeps unattended launches alive. Reopen when a surviving caller cannot migrate its argv and the fallback breaks its unattended launch.
 
 - **Preset Sourcing Boundary:** Presets are data-driven via `gifs/presets.json` or supplied as a GIF path (`--preset /path/to.gif`). `PresetRegistry` is the one reader of the manifest, shared by the GUI, the `presets` command and the forward path's `--preset` check, and the help lists no preset — the manifest is the list. In-app community asset stores, remote downloaders, and dynamic runtime preset import are excluded to preserve local auditability, offline operation, and the self-contained dotfile philosophy.
 
@@ -923,7 +891,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
   `Check for Updates…`, so a tag published later is not shown until the next launch probe. The update
   still lands current code, because `git pull --ff-only` pulls the remote as it is now. The
   `Building vX.Y.Z…` title shows the tag known when the prompt was confirmed (`latestKnownVersion`),
-  which can be older than what the pull fetched (from the code path; not measured).
+  which can be older than what the pull fetched.
 - **Update Frequency Boundary:** Update checks execute strictly on launch (`UpdateChecker`) and on user demand via the menu. Background periodic polling timers are excluded to avoid unnecessary network activity and timer lifecycle debt.
 
 ---
@@ -995,26 +963,12 @@ The release version is single-sourced in the root `VERSION` file. `AppInfo.versi
 process startup, and `.agents/skills/publish-cover/scripts/build-cover-dist.sh` injects `VERSION` into
 `docs/media/cover.html` (`{{VERSION}}`) when building the Cloudflare Pages bundle — so neither
 `CoAwake.swift`, `README.md`, `docs/ARCHITECTURE.md`, nor `docs/media/cover.html` duplicates the version
-string. A release touches only `VERSION`, the `CHANGELOG.md` release heading, and the git tag
-`UpdateChecker` reads. The release procedure, the delivered-state check and the local-upgrade
+string. The release procedure, the delivered-state check and the local-upgrade
 verification are [`ADLC.md`](../ADLC.md) § 5; this section keeps the mechanism they rest on.
 
 **Five surfaces, two enforcers.** `tests/qa.sh` §2 checks the four in-repo surfaces (`VERSION`,
-`--help`, the `CHANGELOG.md` heading, the cover's `{{VERSION}}` template). It cannot check the tag: it
-runs before the tag exists. The fifth is judged by `.githooks/pre-push` at push time, the only point the
-tag can be judged; its predicate and evidence are [`ADLC.md`](../ADLC.md) § 4–5. Without it, a tag that
-never left the machine tells every installed copy the old version is current, silently, with the local
-repo looking fully released (v1.19.1's tag was cut and not pushed).
-
-**The tag gates the prompt; the branch carries the code.** A behavioral change committed *after* its
-release tag is an undeliverable fix (`UpdateChecker` sees equal versions and offers nothing), resolved
-only by the next bump.
-
-**Why `awake --help` cannot prove an upgrade.** It runs a transient process that reads `VERSION` from
-disk. The resident process is only replaced if launchd owns it: an instance started detached (CLI
-`awake`, or the in-app restart) survives `launchctl bootout`, and the `CoAwake start` that `bootstrap`
-runs then sees it, replies `{"action":"unchanged"}` into `~/Library/Logs/co-awake.log` and exits —
-leaving the old build in memory.
+`--help`, the `CHANGELOG.md` heading, the cover's `{{VERSION}}` template). It cannot check the tag, which
+does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push time ([`ADLC.md`](../ADLC.md) § 4).
 
 **Leaked keep-awake children are found by their `-w <pid>` signature, never by name**: the running
 instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
