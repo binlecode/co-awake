@@ -7,7 +7,7 @@
 #                        other behavioral check drives the real binary, which needs a status item, so
 #                        it lives in the gui tier (see ADLC.md § 3).
 #   NOT in CI            the gui tier (needs a WindowServer session; hosted runners have none), §6
-#                        launcher/singleton (needs no resident instance) and the menu walk. Run locally
+#                        launcher/singleton (needs no resident instance) and the post-upgrade menu check. Run locally
 #                        when ADLC.md § 4 says (the launcher tier, --all, NOTEs and runs nothing when singleton=true).
 name: CI
 

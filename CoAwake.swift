@@ -5966,7 +5966,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // Same contract as CO_AWAKE_LOG_SLOTS: prints the FILTERED list (the latest sample) on EVERY
         // sample — the tick, menuWillOpen and each updateSleepPrevention(), so not one line per tick — and a
         // shell with no TCC grant can assert the filter and the clear-on-release timing — which neither
-        // menu-dump.applescript (Accessibility) nor screencapture (Screen Recording) can reach.
+        // an Accessibility menu read nor screencapture (Screen Recording) can reach.
         let rows = assertionMonitor.holders
             .map { holder in
                 let types = holder.types.map { "\($0.type) x\($0.count)" }.joined(separator: ", ")

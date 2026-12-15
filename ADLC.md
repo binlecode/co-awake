@@ -52,7 +52,7 @@ singleton=true 时 §6 只会 NOTE，记为未取证）。不写 worktree 外任
 - **证明手段只有真实二进制：** `tests/qa.sh` 驱动真编译的 `tmp/awake-check-<pid>`，断言可观测副作用（JSON 输出、`state.json`、进程表、`caffeinate` 子进程、`LOG_*` 行）。允许的钩子与禁区见 `AGENTS.md` 红线 4。
 - **行为变更带红：** 新/改用例在 `<base>` 上（或定点改坏被守护的那行，改坏代码永不提交）跑出红日志，与 `<tip>` 的绿日志一并存 `tmp/`。拒绝路径（如 ≤5% 释放、launch-only 旗标被拒）须证明被禁动作没发生、应保状态仍在。
 - **`NOTE` 是未答问题，不是 PASS：** 本次改动涉及的用例出 `NOTE` 即阻断发布，换能观测的机器或由人补验并记录。
-- **人工菜单走查**是边界不是缺口（原理见 `docs/ARCHITECTURE.md` §13）：改到 `NSMenu` 排布/文案时由人用 `osascript tests/menu-dump.applescript <pid>`（独立 `CO_AWAKE_STATE_FILE`）前后 diff 验收；agent 不得代填 PASS。
+- **升级后菜单一看**是边界不是缺口（原理见 `docs/ARCHITECTURE.md` §13）：shell 读不到 `NSMenu`，菜单结构、首行文案与勾选点由 owner 在每次本机常驻升级后打开菜单看一次（§5 第 5 步）；agent 不得代填 PASS。
 - **文档只写现行态**：settled 问题一条 = 现行裁决 · why · 重开条件；变更史只进 `CHANGELOG.md` 与 git。
 
 **审校清单（按危害排序）：** 通用七项 `silent-failure`（回退成看似合理的结果、吞错、判一份交另一份）· `doc-drift`（本次改动使之失真的文档、`AGENTS.md`、技能同变更集修正）· `contract`（与已批 PLAN 及 Public API 一致）· `scope`（每个文件服务目的；`VERSION`/`CHANGELOG.md` 只在发版变更集里动）· `test-rigor`（确切值断言、旧码红日志）· `simplicity`（更简单、优先删除的做法）· `dead-code`（本次留下的孤儿）。本仓必查：`AGENTS.md` 红线 1–10 逐条；无残留 `caffeinate -w <pid>` 泄漏（下列命令）；脚本在 `/bin/bash` 3.2 下可跑。
@@ -71,7 +71,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 | `tests/qa.sh --core` | 每个变更集；跑更高档时已含在内，不另跑 | 工作树编出的真二进制：零警告编译、CLI 解析、`snapshot`/`status`/`presets`、`VERSION`↔`--help`↔`CHANGELOG.md`↔cover 模板一致；§2d 在临时裸仓真 `git push` 驱动 `.githooks/pre-push` | 退出码 0 = 全 PASS |
 | `tests/qa.sh`（core + gui） | 触及 GUI/菜单/动画/电量/热压/持久化/状态栏行为，以及每次发版前 | 同上 + 真启动实例；需活跃 WindowServer，全局单份 | 退出码 0 且无涉改动的 `NOTE` |
 | `tests/qa.sh --all` | 改 `awake` 启动器时（§1：只信号自己启动的 PID，singleton=true 则 `NOTE`） | 单例守卫、`build` 原子替换 | 退出码 0 且 §6 无 `NOTE`；`NOTE` 即未取证 |
-| 人工菜单走查 | 改 `NSMenu` 排布/文案 | 真实菜单 | 人记录的前后 diff |
+| 升级后菜单一看 | 每次本机常驻升级后（§5 第 5 步） | 真实菜单 | owner 打开一次，无异常即过 |
 | `.githooks/pre-push` | 每次 push，自动 | 本次推送的 ref 更新：推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 必须在同一次推送，或已在真实推送目标且未被同一次推送删除，解引用后等于推送的 `main` SHA（实现细节见钩子文件头） | `tests/test-pre-push-hook.sh`（随 `tests/qa.sh --core` 跑）在临时裸仓真 `git push`，红例另证远端 ref 未动：未改 VERSION 绿 · 漏 tag 红 · tag 同 SHA 绿 · tag 指旧提交红 · tag 已在远端绿 · 同推删 tag 红 · tag 只在拉取地址不在推送目标红 · tag 只在推送目标绿 · 本地对象替换伪造 VERSION 红 |
 | GitHub Actions `ci.yml` | 手动 `workflow_dispatch`（自动触发已关，省 macOS 配额） | 只跑 core | 不作本地门禁的替代 |
 
@@ -100,3 +100,4 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 2. 已交付后执行 `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | BIN_DIR="$HOME/bin" bash -s -- --login`。本机启动器只链在 `~/bin/awake`（用户空间约定，见 `~/.agents/docs/ARCH-agent-toolkit.md` §3.2）；安装器默认 `BIN_DIR` 是 `~/.local/bin`，漏传会在那里再建一条链。`--login` 以默认参数重新注册登录项，此前烘焙的参数不保留：第 1 步记下的烘焙参数非空时，随即执行 `~/.local/share/co-awake/scripts/install-login-item.sh <这些参数>` 恢复（逐个参数加引号原样传入，含空格的参数不得拆开；只用安装目录的绝对路径，严禁用工作区副本，否则 launchd 常驻工作区二进制），恢复完成后再做第 3 步。
 3. 验活进程而非磁盘：`awake --help` 只读磁盘 `VERSION`，证明不了常驻进程已换新。`launchctl print gui/$(id -u)/com.binle.coawake` 须 `state = running` 且 `pid` 为新进程，`ps -p <pid> -o lstart` 为刚才。旧实例若由 CLI detached 或应用内自重启拉起（非 launchd 托管），`bootout` 杀不到它，新 `CoAwake start` 撞单例输出 `{"action":"unchanged"}` 退出，旧版继续驻留。
 4. 仍是旧 PID → `kill <old_pid>`（只杀该 PID），`launchctl kickstart gui/$(id -u)/com.binle.coawake`，再验第 3 步；原先为无限期 Keep Awake 则补 `awake --keep-awake on`。
+5. owner 打开菜单看一次（§3）：结构、首行文案、勾选点无异常。

@@ -121,7 +121,7 @@ Process change: independent review under `git show 7ff68b1:ADLC.md`, then Master
   - §3k "a launch-only flag is refused and nothing changes": keep, using `--no-update-check`
     instead (still launch-only after D5).
 
-### S5 — Menu cuts (manual menu walk required)
+### S5 — Menu cuts (post-upgrade menu check)
 
 - Tint: `KeepAwakeColor`, ten `Tuning.keepAwakeBar*Dark/Light` colors → one pair, the tint
   submenu, `activeKeepAwakeColor`, `usesColorBarTint`, `activeColorRaw` in render signatures,
@@ -130,7 +130,7 @@ Process change: independent review under `git show 7ff68b1:ADLC.md`, then Master
   the "value matching no row marks Custom…" logic. A CLI value matching no row: no row ticked; the
   parent title already shows the value (`: 25%`, countdown). Keep `PromptField` only if
   `promptKeepAwakeBoundProcess` still uses it.
-- Evidence: `osascript tests/menu-dump.applescript <pid>` before/after diff by a human (ADLC §3).
+- Evidence: the owner opens the menu once after upgrading (ADLC §3).
 
 ### S6 — Telemetry cuts and `snapshot` v2
 

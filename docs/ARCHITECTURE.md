@@ -698,7 +698,7 @@ agent reading `status`.
 
 **Verification boundary:** the routing of Option-click, plain click and right-click, and the composed
 first-row title, are not machine-testable: injecting a modified click or reading the title needs
-Accessibility (TCC), which no hook in this project requires. They are hands-on checks in the manual walk (§ 13).
+Accessibility (TCC), which no hook in this project requires. They are covered by the owner's post-upgrade menu check (§ 13).
 
 ---
 
@@ -974,15 +974,12 @@ does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push t
 instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
 directions.
 
-**The manual menu walk is a boundary, not a gap to paper over.** Without Accessibility (TCC) a shell
+**The menu is checked by eye, once, after each upgrade.** Without Accessibility (TCC) a shell
 cannot read an `NSMenu`, and no `LOG_*` hook carries the first row's title, submenu nesting, enabled
 state or selection marks. What *is* scripted is every effect behind them: the setters, the Keep Awake
-lifecycles and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. The structure itself is walked by
-hand with `osascript tests/menu-dump.applescript <pid>`, which recurses to depth 3 and prints each row's
-title, `enabled` and `AXMenuItemMarkChar`. Diff its output before and after a menu change. It proves
-structure, titles and enablement. It does **not** prove the selection dot (a custom `onStateImage`, so
-the mark char is empty and is printed verbatim), VoiceOver speech or keyboard reach; walk those by hand
-and record them. Run it, and any hand-started instance, with an isolated `CO_AWAKE_STATE_FILE`.
+lifecycles and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. The structure itself is the
+owner opening the menu once after each resident upgrade ([`ADLC.md`](../ADLC.md) § 3). Any
+hand-started instance runs with an isolated `CO_AWAKE_STATE_FILE`.
 
 - Declined: A `CO_AWAKE_LOG_MENU` hook (or a first-row field on `LOG_AWAKE`) so `qa.sh` can assert menu structure. A new or widened hook is an interface change to the observability set. Reopen when: A first-row or submenu text regression ships with `qa.sh` all green, or CI without TCC must assert the first row's text.
 
