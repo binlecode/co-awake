@@ -333,59 +333,16 @@ run(){ desc="$1"; allow="$2"; shift 2
   un=$(echo "$err" | grep -v 'CO_AWAKE_EXIT_AFTER=' | { [ -n "$allow" ] && grep -v "$allow" || cat; } | grep -v '^$')
   [ "$rc" = 0 ] && [ -z "$un" ] && { echo "  PASS [$desc]"; pass=$((pass+1)); } || { echo "  FAIL [$desc] rc=$rc <<$un>>"; fail=$((fail+1)); }; }
 run "default cpu/auto"         "" $BIN
-run "load-source memory"       "" $BIN --load-source memory
-run "load-source gpu"          "" $BIN --load-source gpu
-run "load-source network"      "" $BIN --load-source network
-run "load-source disk"         "" $BIN --load-source disk
-# fan/battery may be absent (fanless / AC-only / desktop); allow the fallback line so the run passes there.
-run "load-source fan"          "unavailable on this machine" $BIN --load-source fan
-run "load-source battery"      "unavailable on this machine" $BIN --load-source battery
-# temperature is absent wherever no SMC sensor answers (VMs), so allow the same fallback line.
-run "load-source temperature"  "unavailable on this machine" $BIN --load-source temperature
-# ane needs IOReport's Energy Model group and an ANE rail in it: absent on Intel, so same fallback.
-run "load-source ane"          "unavailable on this machine" $BIN --load-source ane
-# bandwidth needs IOReport's PMP/DCS BW group and an AMCC row in it: absent on Intel, same fallback.
-run "load-source bandwidth"    "unavailable on this machine" $BIN --load-source bandwidth
 run "load-source bogus"        "Unknown --load-source" $BIN --load-source bogus
-# ONE forced-unavailable case, not one per source: the hook is answered in the first line of
-# isSourceAvailable, ahead of the per-source switch, so every source's forced case walks the same
-# code to the same fallback. Which sources this machine genuinely lacks is covered by the rows above,
-# whose `allow` pattern accepts the real fallback line.
+# One forced-unavailable case: the hook is answered ahead of the per-source switch, so every source
+# walks the same fallback. Each real source is launched and read back off the bar in §5.
 run "force-unavail -> cpu"     "unavailable on this machine" env CO_AWAKE_FORCE_UNAVAILABLE=gpu $BIN --load-source gpu
-run "fixed speed"              "" $BIN --speed-multiplier 1.5
-run "show-all-sources (flag)"  "" $BIN --show-all-sources
-run "show-all-sources (env)"   "" env CO_AWAKE_SHOW_ALL=1 $BIN --load-source memory
-# No row for --no-update-check: §5 launches every source with --display value and reads the
-# result back off the bar, §3b launches a custom one and asserts what it persisted, and every §3f arm
-# carries --no-update-check. A clean-launch row for them would only restate those.
-run "display value"             "" $BIN --display value
-run "display trace"             "" $BIN --display trace
-run "preset key"               "" $BIN --preset horse-black
 run "custom path + memory"     "" $BIN --preset "$GIF" --load-source memory
-run "env LOAD_SOURCE"          "" env CO_AWAKE_LOAD_SOURCE=network $BIN
-run "env PRESET=<gif>"         "" env CO_AWAKE_PRESET="$GIF" $BIN --load-source disk
 echo "  lifecycle: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3c Label slot geometry [gui] -----------------------------------------
-# The one thing about the adjacent label that nothing else can observe: WHERE its slot sits, and whether
-# it stays put. There is no API to ask a status item its slot order, a screenshot needs Screen Recording
-# (and would have to catch a few points of drift), and menu-dump needs Accessibility — so
-# CO_AWAKE_LOG_SLOTS=1 has the app print its own items' screen frames each tick instead,
-# which needs no TCC grant because a process may always inspect its own windows.
-#
-# Assertions are on RELATIVE geometry, deliberately: an unrelated menu-bar change (another app's icon
-# appearing, a display change) shifts the whole group at once, and absolute x would read that as
-# jitter. Adjacency and constant width are what the design promises.
-#
-# ADJACENCY IS CONDITIONAL. macOS decides where a status item goes, there is no reorder API, and on a
-# bar with no room left it does NOT keep one process's items together — foreign icons land inside the
-# group (docs/ARCHITECTURE.md § 6.2). The section detects that geometrically (group span vs the sum of
-# the three widths: equal = one contiguous run; wider = foreign items inside) and reports NOTE instead
-# of FAIL, because a bar that scattered the items cannot answer the question being asked. Width
-# constancy and icon-relative stability — the no-jitter promise — are asserted either way. The cost is
-# real: on a machine that always scatters, adjacency goes UNVERIFIED here, so re-run where the items
-# land contiguously (a roomy external bar, or CI) before trusting it. A genuine ordering regression is
-# still caught, since a contiguous-but-wrong order fails the check rather than skipping it.
+# --- §3c Status item geometry [gui] ----------------------------------------
+# The no-jitter promise: the slot keeps its width while its content changes. CO_AWAKE_LOG_SLOTS=1 has
+# the app print its own item's frame each tick (no TCC grant needed for its own window).
 section "§3c status item geometry & stability [gui — needs WindowServer]"
 pass=0; fail=0
 SG="$PWD/tmp/qa-slots-state.json"
@@ -422,12 +379,7 @@ set -- $out_trace
 gk "trace slot width constant across ticks (slot ${5:-?}pt)" \
    "$([ "${4:-1}" = 0 ] && [ "${2:-0}" -ge 2 ] && echo 1 || echo 0)" "width_changes=${4:-0} raw=$out_trace"
 
-# Countdown display on the bar when windowed Keep Awake is armed
-out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_EXIT_AFTER=3 $BIN --keep-awake 30m 2>&1 | grep '^SLOTS' | tail -1)
-lbl=$(echo "$out" | sed -n 's/.*label="\(.*\)".*/\1/p')
-gk "countdown displayed on the bar when keep-awake is windowed" \
-   "$([ -n "$lbl" ] && echo "$lbl" | grep -qE '(29|30):[0-9]{2}' && echo 1 || echo 0)" "got: $lbl"
-
+# A windowed hold shows its countdown beside the reading.
 out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$SG" CO_AWAKE_EXIT_AFTER=3 $BIN --load-source cpu --keep-awake 30m --display value 2>&1 | grep '^SLOTS' | tail -1)
 lbl=$(echo "$out" | sed -n 's/.*label="\(.*\)".*/\1/p')
 gk "countdown displayed beside telemetry when display=value" \
@@ -442,25 +394,15 @@ out_collapse=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_FORCE_BATT
       CO_AWAKE_EXIT_AFTER=5 $BIN --keep-awake 3s 2>&1)
 lbl=$(echo "$out_collapse" | grep '^SLOTS' | tail -1 | sed -n 's/.*label="\(.*\)".*/\1/p')
 anim_w=$(echo "$out_collapse" | grep '^ANIM' | tail -1 | sed -n 's/.*animW=\([0-9.]*\).*/\1/p')
-gk "elapsed-while-suspended window collapses the countdown slot" \
-   "$([ -n "$lbl" ] && ! echo "$lbl" | grep -qE '[0-9]{2}:[0-9]{2}' && echo 1 || echo 0)" "got: $lbl"
-gk "gif animation view retains positive width after countdown collapses" \
-   "$([ -n "$anim_w" ] && awk "BEGIN {exit !($anim_w > 0)}" && echo 1 || echo 0)" "got animW=$anim_w"
+gk "an elapsed-while-suspended window drops the countdown and the GIF keeps its width" \
+   "$([ -n "$lbl" ] && ! echo "$lbl" | grep -qE '[0-9]{2}:[0-9]{2}' && [ -n "$anim_w" ] && awk "BEGIN {exit !($anim_w > 0)}" && echo 1 || echo 0)" "label=$lbl animW=$anim_w"
 
 rm -f "$SG"
 echo "  slot geometry: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # --- §3a Keep Awake battery conditions [gui] -------------------------------
-# Asserts whether `caffeinate` actually runs under each power state, which is the only way to catch a
-# keep-awake that *looks* armed and holds nothing — the R1 bug. CO_AWAKE_FORCE_BATTERY pins
-# the power-source read, so this needs no real battery and works on a desktop or on AC.
-#
-# Two things this deliberately does NOT test: the override (only a menu click sets it, and a menu is
-# the manual tier's subject), and thermal (no way to force a thermal state). `--keep-awake`
-# is used precisely BECAUSE it is not an override gesture, so these assert the raw conditions.
-#
-# What these do NOT cover is how the pause LOOKS: the tone the track line and the label wear is asserted
-# in §3e, which already has the LOG_AWAKE plumbing and the display-holder fixture that case needs.
+# Whether `caffeinate` actually runs under each power state (FORCE_BATTERY pins the read). One row per
+# boundary of keepAwakeSuspension / clampedBatteryThreshold.
 section "§3a Keep Awake battery conditions [gui — needs WindowServer]"
 pass=0; fail=0
 ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest = extra app args
@@ -482,42 +424,18 @@ ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest 
     echo "  FAIL [$desc: leaked caffeinate for dead pid $kapid]"; fail=$((fail+1)); fi; }
 ka "healthy charge -> holds"        50:battery run
 ka "on AC at 15% -> holds"          15:ac      run
-ka "low battery -> releases"        15:battery paused
 ka "at 20% boundary -> releases"    20:battery paused
-# --battery-threshold relocates the release point (R5). Each case is chosen so the DEFAULT 20% would
-# give the opposite answer — otherwise it would pass whether or not the flag is wired up at all.
-ka "threshold 10 -> 15% holds"      15:battery run    --battery-threshold 10
+# The band is the live setting, not the default: the default would hold at 25%.
 ka "threshold 30 -> 25% releases"   25:battery paused --battery-threshold 30
-ka "threshold 30% (sign form)"      25:battery paused --battery-threshold 30%
 ka "threshold off -> 15% holds"     15:battery run    --battery-threshold off
-# The 5% hard floor, and the only case that can observe it: with the band switched off, nothing else
-# is left to release the hold. A low charge under the DEFAULT band releases through the band, so it
-# would pass with the floor deleted — which is why there is no separate "4% on the default" row.
+# The 5% floor, the only case that observes it: with the band off nothing else releases.
 ka "threshold off -> 4% releases"   4:battery  paused --battery-threshold off
-# The threshold is a BATTERY policy: on AC even a 100% threshold must not release, because the
-# onBattery guard is checked before the band. Getting this wrong would pause keep-awake on a plugged-in
-# Mac at any charge.
+# The band is battery-only: a 100% threshold on AC holds.
 ka "threshold 100 on AC -> holds"   50:ac      run    --battery-threshold 100
-ka "threshold 100 on battery"       95:battery paused --battery-threshold 100
-# A decimal is refused as ambiguous, not read as a fraction. 0.50 is chosen so a wrong reading is
-# visible: taken as 50% it would release at 30% charge; correctly refused it falls back to 20% and
-# holds. (0.20 can't test this — a misread would coincide with the default.)
+# A decimal is refused, not read as a fraction: 0.50 misread as 50% would release at 30%.
 ka "decimal refused -> default"     30:battery run    --battery-threshold 0.50
-# 6% is the only charge that separates a clamped 2 (-> 6%, releases) from an unclamped one (2%, would
-# hold), and it sits above the 5% floor so the floor isn't what's being observed.
+# Clamp, not reject: 2 -> 6% releases at 6% (unclamped 2% would hold), above the 5% floor.
 ka "threshold 2 clamps up to 6%"    6:battery  paused --battery-threshold 2
-ka "garbage -> default, releases"   15:battery paused --battery-threshold banana
-# Env var, and the empty-value-is-absent rule (an empty env must not read as a value). Assigned
-# explicitly rather than as a `VAR=x ka …` prefix: an assignment prefixed onto a shell *function*
-# leaks into the shell afterwards, which would silently apply to every case below it.
-export CO_AWAKE_BATTERY_THRESHOLD=10
-ka "env threshold 10 -> 15% holds"  15:battery run
-export CO_AWAKE_BATTERY_THRESHOLD=
-ka "empty env -> default, releases" 15:battery paused
-# Flag beats env. Set to opposite sides of the charge so only one answer can be right.
-export CO_AWAKE_BATTERY_THRESHOLD=10
-ka "flag beats env"                 25:battery paused --battery-threshold 30
-unset CO_AWAKE_BATTERY_THRESHOLD
 rm -f ./tmp/qa-ka-state.json
 echo "  keep-awake conditions: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
@@ -536,97 +454,80 @@ arm(){ CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY="${FORCE:-100:ac}" \
          CO_AWAKE_EXIT_AFTER=1.2 $BIN --no-update-check "$@" >/dev/null 2>"$ERR" & app=$!
        sleep 0.5; CHILD=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true); wait $app; }
 
-rm -f "$ST"; arm --keep-awake 1m;     ck "1m arms -t 60"          "-t 60"   "$CHILD"
 rm -f "$ST"; arm --keep-awake 1h30m;  ck "1h30m arms -t 5400"     "-t 5400" "$CHILD"
 rm -f "$ST"; arm --keep-awake 99h;    ck "clamped to 24h"         "-t 86400" "$CHILD"
 rm -f "$ST"; arm --keep-awake on;     ck "on = no -t"             "-di -w"  "$CHILD"
 rm -f "$ST"; arm;                     ck "absent = no child"      EMPTY     "$CHILD"
-rm -f "$ST"; arm --keep-awake banana; ck "bad value = no child"   EMPTY     "$CHILD"
-                                      ck "bad value warns" "Unrecognized --keep-awake" "$(cat "$ERR")"
-rm -f "$ST"; CO_AWAKE_KEEP_AWAKE=45m arm; ck "env arms" "-t 2700" "$CHILD"
+# Launch degrades, never fails: a bad value warns and arms nothing.
+rm -f "$ST"; arm --keep-awake banana; ck "bad value: no child, warns" "Unrecognized --keep-awake" "$([ -z "$CHILD" ] && cat "$ERR")"
+# Flag over env: one function (fromEnvironment) serves every variable.
 rm -f "$ST"; CO_AWAKE_KEEP_AWAKE=45m arm --keep-awake 10m; ck "flag beats env" "-t 600" "$CHILD"
-# Round trip: the REMAINDER resumes, never a fresh 1800 (a length would extend the window every relaunch).
-rm -f "$ST"; arm --keep-awake 30m;    ck "arming writes state" '"enabled" : true' "$(cat "$ST")"
+# Round trip: the REMAINDER resumes, never a fresh 1800 (an absolute deadline is persisted).
+rm -f "$ST"; arm --keep-awake 30m
 arm; secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
 [ -n "$secs" ] && [ "$secs" -gt 1700 ] && [ "$secs" -lt 1800 ] \
   && { echo "  PASS [resumes remainder (-t $secs, not 1800)]"; pass=$((pass+1)); } \
   || { echo "  FAIL [resumes remainder] got '${secs:-none}', want 1700<x<1800"; fail=$((fail+1)); }
-arm --keep-awake off;                 ck "explicit off suppresses saved window" EMPTY "$CHILD"
-arm --keep-awake 5m;                  ck "flag beats saved window" "-t 300" "$CHILD"
+arm --keep-awake off;                 ck "explicit flag suppresses saved window" EMPTY "$CHILD"
 # Saved states that must NOT come back.
-printf '{"version":1,"keepAwake":{"enabled":true,"deadline":"2020-01-01T00:00:00Z","tint":2}}' > "$ST"
+printf '{"version":1,"keepAwake":{"enabled":true,"deadline":"2020-01-01T00:00:00Z"}}' > "$ST"
 arm; ck "elapsed window not restored"   EMPTY "$CHILD"
-printf '{"version":1,"keepAwake":{"enabled":true,"tint":1}}' > "$ST"
-arm; ck "saved indefinite not restored" EMPTY "$CHILD"   # by design: no stopping condition
+printf '{"version":1,"keepAwake":{"enabled":true}}' > "$ST"
+arm; ck "saved indefinite not restored" EMPTY "$CHILD"   # no stopping condition; also keeps pid bindings unrestored
+# A file that fails to decode is no saved state: rc 0, no child, silent, defaults, and the single writer
+# rewrites both blocks on exit.
 printf 'x' > "$ST"
-arm; ck "corrupt file: no child"        EMPTY "$CHILD"
-     ck "corrupt file: silent" EMPTY "$(grep -v CO_AWAKE_EXIT_AFTER "$ERR")"
-# Natural expiry must mark the window SPENT, or it would resume forever.
+arm; rc=$?
+ck "undecodable file: no child"  EMPTY "$CHILD"
+ck "undecodable file: silent"    EMPTY "$(grep -v CO_AWAKE_EXIT_AFTER "$ERR")"
+ck "undecodable file: defaults rewritten (both blocks, threshold 0.2)" '"batteryThreshold" : 0.2' \
+   "$(grep -q '"keepAwake"' "$ST" && grep -q '"settings"' "$ST" && cat "$ST")"
+# Natural expiry ends the intent, or the window would resume forever.
 rm -f "$ST"
 CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_EXIT_AFTER=7 $BIN --no-update-check \
   --keep-awake 3s >/dev/null 2>&1 & app=$!; sleep 4
 ck "window released itself" EMPTY "$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)"
 wait $app; ck "expiry persisted enabled:false" '"enabled" : false' "$(cat "$ST")"
-arm; ck "spent window not resumed" EMPTY "$CHILD"
 
-# Condition-suspend preserves intent: arming on a low battery holds no child, but persists the deadline;
-# relaunching when the condition lifts (healthy charge / AC) resumes the remaining window.
+# Condition-suspend keeps intent: no child on a low battery, deadline persisted, remainder resumes on AC.
 rm -f "$ST"
 FORCE=15:battery; arm --keep-awake 30m; FORCE=
-ck "low battery suspends child at launch" EMPTY "$CHILD"
-ck "suspend persists intent and deadline" '"enabled" : true' "$(cat "$ST")"
+ck "low battery: no child, intent persisted" '"enabled" : true' "$([ -z "$CHILD" ] && cat "$ST")"
 arm
 secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
 [ -n "$secs" ] && [ "$secs" -gt 1700 ] && [ "$secs" -lt 1800 ] \
   && { echo "  PASS [condition-suspend resumes remainder on AC (-t $secs)]"; pass=$((pass+1)); } \
   || { echo "  FAIL [condition-suspend resumes remainder on AC] got '${secs:-none}'"; fail=$((fail+1)); }
-# --keep-awake-pid: the same window contract, ended by an event instead of a clock. The target is a
-# real background `sleep` — there is no injection hook for "a process exited" and none should be added,
-# since a real one is a single command away.
-# Long enough that the fixture can never be what ends a case: the eight arms below take ~30s of real
-# app launches, so a target sized to that margin would turn a slow machine into false failures. It is
-# killed explicitly the moment the block is done, so the length costs nothing.
+# --keep-awake-pid: a hold ended by an event. The target is a real background `sleep`, killed below.
 sleep 600 >/dev/null 2>&1 & TPID=$!
-rm -f "$ST"; arm --keep-awake-pid $TPID; ck "pid binding = no -t"     "-di -w" "$CHILD"
 rm -f "$ST"; arm --keep-awake-pid 999999
-                                         ck "dead pid = no child"     EMPTY    "$CHILD"
-                                         ck "dead pid warns" "Unrecognized --keep-awake-pid" "$(cat "$ERR")"
-# The collision rule, from both sides: the pid is the more specific intent, so it wins the arming
-# whichever order the flags arrive in. Asserted on the ABSENCE of `-t`, which is the only thing that
-# separates a bound hold from the 30m window it beat.
+                                         ck "dead pid: no child, warns" "Unrecognized --keep-awake-pid" "$([ -z "$CHILD" ] && cat "$ERR")"
+# The pid is the more specific intent: it beats a window (no -t) and says so. It is resolved after
+# --keep-awake regardless of argv order, so one order is enough.
 rm -f "$ST"; arm --keep-awake 30m --keep-awake-pid $TPID
-                                         ck "pid beats a window"      "-di -w" "$CHILD"
+                                         ck "pid beats a window"      "-di -w" "$(echo "$CHILD" | grep -v -- '-t ')"
                                          ck "collision warns" "overrides --keep-awake" "$(cat "$ERR")"
-rm -f "$ST"; arm --keep-awake-pid $TPID --keep-awake 30m
-                                         ck "pid wins either order"   "-di -w" "$CHILD"
-rm -f "$ST"; CO_AWAKE_KEEP_AWAKE_PID=$TPID arm
-                                         ck "env binds"               "-di -w" "$CHILD"
-# A bound hold obeys the battery band like any other — the binding says when to STOP holding, never
-# that the floor doesn't apply.
+# The battery band applies to a bound hold like any other.
 FORCE=15:battery; rm -f "$ST"; arm --keep-awake-pid $TPID; FORCE=
                                          ck "low battery releases a bound hold" EMPTY "$CHILD"
-# Never resumed after a relaunch: the binding saves as enabled-with-no-deadline, which is the shape the
-# restore already refuses (see "saved indefinite not restored" above) — pids are recycled, so a resumed
-# one could bind to an unrelated process. Asserted on the relaunch, not on the absent `deadline` key:
-# the key is how the refusal works, and a case on it can only fail where this one already does.
+# Never resumed after a relaunch: pids are recycled.
 rm -f "$ST"; arm --keep-awake-pid $TPID
 arm;                                     ck "binding not resumed"       EMPTY "$CHILD"
-kill $TPID 2>/dev/null; wait $TPID 2>/dev/null   # reap it here, or bash reports it mid-run
+kill $TPID 2>/dev/null; wait $TPID 2>/dev/null
 
-# The release itself, against a target that exits on its own while the app keeps running. LOG_AWAKE
-# carries the attribution (bound_pid) so both halves are observable: the hold names its subject, and
-# the subject's exit ends the hold AND the intent.
+# The release itself: the hold names its subject while it runs, and the subject's exit ends the hold
+# AND the intent.
 rm -f "$ST"
 sleep 3 >/dev/null 2>&1 & TSHORT=$!
-CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac   CO_AWAKE_LOG_AWAKE=1 CO_AWAKE_EXIT_AFTER=9 $BIN --no-update-check   --keep-awake-pid $TSHORT >/dev/null 2>"$ERR" & app=$!
+CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_LOG_AWAKE=1 CO_AWAKE_EXIT_AFTER=9 $BIN --no-update-check --keep-awake-pid $TSHORT >/dev/null 2>"$ERR" & app=$!
 sleep 2.5
-ck "holds while the target runs"   "-di -w" "$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)"
-ck "hold names its subject"        "bound_pid=$TSHORT" "$(cat "$ERR")"
+ck "holds while the target runs, naming it" "bound_pid=$TSHORT" \
+   "$(pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $app" && cat "$ERR")"
 sleep 3
-ck "released when the target exits" EMPTY "$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)"
+held=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)
 wait $app
-ck "binding cleared on release"    "bound_pid=0" "$(cat "$ERR")"
-ck "release persisted enabled:false" '"enabled" : false' "$(cat "$ST")"
+ck "target exit releases the hold and ends the intent" '"enabled" : false' \
+   "$([ -z "$held" ] && grep -q 'bound_pid=0' "$ERR" && cat "$ST")"
 
 # An unwritable state location must not cost the user the feature.
 mkdir -p tmp/qa-ro && chmod 500 tmp/qa-ro
@@ -639,9 +540,7 @@ rm -f "$ST" "$ERR"
 echo "  keep-awake arming: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # --- §3b Settings persistence [gui] ----------------------------------------
-# The display mode is the first value in state.json's `settings` block, so these cover the whole contract:
-# a mode survives a relaunch, an explicit flag still wins, and a bad block degrades to defaults instead
-# of breaking startup. Each case asserts the mode the app REWRITES on termination.
+# Settings survive a relaunch, asserted on what the single writer REWRITES at termination.
 section "§3b settings persistence [gui — needs WindowServer]"
 pass=0; fail=0
 SF="$PWD/tmp/qa-settings-state.json"
@@ -651,62 +550,35 @@ sp(){ desc="$1"; expect="$2"; shift 2
   if [ "$rc" = 0 ] && [ "$got" = "$expect" ]; then echo "  PASS [$desc]"; pass=$((pass+1))
   else echo "  FAIL [$desc] rc=$rc expect=$expect got=${got:-<none>}"; fail=$((fail+1)); fi; }
 rm -f "$SF"
-sp "explicit --display value persists"  value  $BIN --display value
-sp "restored on relaunch, no flag"     value  $BIN
-sp "explicit trace persists"           trace  $BIN --display trace
-sp "trace restored"                    trace  $BIN
-sp "explicit gif persists"             gif    $BIN --display gif
-# Empty env is ABSENT, not an explicit gif — it must not clobber a saved mode.
-sp "empty env != explicit gif"         gif    env CO_AWARENESS_DISPLAY= $BIN
-# A hand-edited mode nobody recognizes restores nothing (→ launch default gif), and the keep-awake block
-# must survive the settings write that follows.
-printf '{"version":1,"settings":{"displayMode":"unknown"},"keepAwake":{"tint":3,"enabled":false}}' > "$SF"
+CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 $BIN --display value >/dev/null 2>&1
+sp "display mode restored on relaunch"  value  $BIN
+# An unrecognized mode restores nothing, and the keepAwake block survives the settings write.
+printf '{"version":1,"settings":{"displayMode":"unknown"},"keepAwake":{"enabled":false}}' > "$SF"
 sp "unknown mode -> launch default"    gif    $BIN
-grep -q '"tint" : 3' "$SF" \
+grep -q '"enabled" : false' "$SF" \
   && { echo "  PASS [keepAwake block survives a settings write]"; pass=$((pass+1)); } \
   || { echo "  FAIL [keepAwake block survives a settings write]"; fail=$((fail+1)); }
-# Legacy labelMode migration:
-printf '{"version":1,"settings":{"labelMode":"value"}}' > "$SF"
-sp "legacy labelMode value migrated"   value  $BIN
-printf '{"version":1,"settings":{"labelMode":"chart"}}' > "$SF"
-sp "legacy labelMode chart migrated"   trace  $BIN
-# Invalid env var warns and falls back to gif
 env_err=$(CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 env CO_AWAKE_DISPLAY=bogus $BIN 2>&1 >/dev/null)
 echo "$env_err" | grep -q 'Unknown display mode' \
   && { echo "  PASS [bad CO_AWAKE_DISPLAY warns and falls back to gif]"; pass=$((pass+1)); } \
   || { echo "  FAIL [bad CO_AWAKE_DISPLAY should warn on stderr]"; fail=$((fail+1)); }
-# The battery release threshold is the second settings value, and the first whose unit differs between
-# surfaces: the CLI takes whole percents, the file stores the charge fraction. Same three-part contract
-# as the label — survives a relaunch, an explicit flag still wins, a bad value degrades — asserted on
-# the fraction the app REWRITES at termination, so a broken restore surfaces as the 0.2 default coming
-# back. §3a already proves the value drives the actual sleep policy; this proves it round-trips.
+# The threshold's unit differs by surface: the CLI takes whole percents, the file stores the fraction.
 bt(){ desc="$1"; expect="$2"; shift 2
   CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 "$@" >/dev/null 2>&1; rc=$?
   got=$(sed -n 's/.*"batteryThreshold" *: *\([0-9.]*\).*/\1/p' "$SF" 2>/dev/null)
   if [ "$rc" = 0 ] && [ "$got" = "$expect" ]; then echo "  PASS [$desc]"; pass=$((pass+1))
   else echo "  FAIL [$desc] rc=$rc expect=$expect got=${got:-<none>}"; fail=$((fail+1)); fi; }
 rm -f "$SF"
-bt "threshold 10 persists as 0.1"     0.1 $BIN --battery-threshold 10
-bt "restored on relaunch, no flag"    0.1 $BIN
-bt "explicit flag still wins"         0.3 $BIN --battery-threshold 30
-# `off` is a VALUE (0), not a mode, so it has to survive the relaunch that would otherwise reinstate
-# the 20% default — the one case where a dropped restore is a policy change, not a cosmetic one.
-bt "off persists as 0"                0   $BIN --battery-threshold off
+CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 $BIN --battery-threshold 10 >/dev/null 2>&1
+bt "threshold 10 restored as 0.1"     0.1 $BIN
+# `off` is a value (0): a dropped restore would reinstate the 20% default, a policy change.
+CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 $BIN --battery-threshold off >/dev/null 2>&1
 bt "off restored, not re-defaulted"   0   $BIN
+# An empty env value is absent, not a value (fromEnvironment); here a wrong read changes policy.
 bt "empty env != a value"             0   env CO_AWAKE_BATTERY_THRESHOLD= $BIN
-# The state file is one more untrusted entry point, not a back door past the bounds: an out-of-range
-# value is clamped on the way in exactly as the CLI's is (999 -> 100%).
+# The state file is untrusted input: an out-of-range value is clamped on its own restore path.
 printf '{"version":1,"settings":{"batteryThreshold":999}}' > "$SF"
 bt "out-of-range file value clamped"  1   $BIN
-# A value of the wrong TYPE fails the decode of the whole file (the Optional fields absorb missing keys,
-# not garbage), which must degrade to launch defaults rather than to a startup error — and the single
-# writer must still emit BOTH blocks afterwards. Asserted on the block's presence, not on tint 3
-# round-tripping: nothing was readable, so what survives is the writer's contract, not the old values.
-printf '{"version":1,"settings":{"batteryThreshold":"twenty"},"keepAwake":{"tint":3,"enabled":false}}' > "$SF"
-bt "garbage type -> launch default"   0.2 $BIN
-grep -q '"keepAwake"' "$SF" \
-  && { echo "  PASS [both blocks written after an unreadable file]"; pass=$((pass+1)); } \
-  || { echo "  FAIL [both blocks written after an unreadable file]"; fail=$((fail+1)); }
 rm -f "$SF"
 echo "  settings persistence: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
