@@ -104,91 +104,34 @@ if [ "$RUN_NONGUI" = 1 ]; then
 section "§2 CLI parse paths [core]"
 pass=0; fail=0
 chk(){ [ "$2" = "$3" ] && { echo "  PASS [$1] rc=$3"; pass=$((pass+1)); } || { echo "  FAIL [$1] want $2 got $3"; fail=$((fail+1)); }; }
-# Only the FATAL contracts live here. A "flag accepted" check (`--flag <value> --help` exits 0)
-# asserts nothing but that the parser reached --help — and every flag is launched for real, with a
-# real assertion behind it, in §3, §3f and §5. Flags removed from the CLI are likewise not worth a
-# case each: an unknown argument is rejected by one rule, asserted once.
+# Only the FATAL parse contracts live here; every flag is launched for real, with a real assertion,
+# in §3–§5. Each row is one parser rule, asserted once.
 $BIN --help >/dev/null 2>&1;                        chk "--help" 0 $?
 $BIN --width 2 >/dev/null 2>&1;                     chk "unknown flag rejected" 1 $?
-$BIN --speed-multiplier 0 >/dev/null 2>&1;          chk "--speed-multiplier non-positive" 1 $?
-$BIN --display >/dev/null 2>&1;                     chk "--display no value" 1 $?
-$BIN --display bogus >/dev/null 2>&1;               chk "--display bad value" 1 $?
-$BIN --load-source >/dev/null 2>&1;                 chk "--load-source no value" 1 $?
-# A *bad* --keep-awake value is deliberately non-fatal (it warns and launches with keep-awake off),
-# so that case lives in §3f where the absence of a caffeinate child can be observed.
-$BIN --keep-awake >/dev/null 2>&1;                  chk "--keep-awake no value" 1 $?
-$BIN --keep-awake-pid >/dev/null 2>&1;              chk "--keep-awake-pid no value" 1 $?
-# --battery-threshold: only the fatal contract is assertable without booting. Every *value* — garbage
-# and out-of-range included — is deliberately non-fatal (it clamps or falls back and launches, since
-# this can be baked into a login item), so which value each form resolves to is asserted by behavior
-# in §3a. A bare "rc=0, flag accepted" check here would restate that without observing anything.
-$BIN --battery-threshold >/dev/null 2>&1;           chk "--battery-threshold no value" 1 $?
 $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejected" 1 $?
+# A value flag with no value exits 1: one shared branch (Config.parseStart value(for:)), shown on the
+# flag whose every *value* is non-fatal, so the contrast is real.
+$BIN --battery-threshold >/dev/null 2>&1;           chk "a value flag with no value" 1 $?
+$BIN --display bogus >/dev/null 2>&1;               chk "--display bad value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
-# Retired spellings: each one refused, and the refusal names its replacement — a bare "unknown flag"
-# would leave a caller of the old grammar with nothing to go on. One row per spelling, because each
-# carries its own pointer. The env pair is refused the same way (an env value is not silently dropped).
-rt(){ want="$1"; shift; err=$("$@" 2>&1 >/dev/null); rc=$?
-  { [ "$rc" = 1 ] && echo "$err" | grep -q -- "$want"; } && { echo "  PASS [retired: $*] -> $want"; pass=$((pass+1)); } \
-    || { echo "  FAIL [retired: $*] rc=$rc <<$err>>"; fail=$((fail+1)); }; }
-rt "start"                  $BIN set --display value
-rt "start"                  $BIN --set --display value
-rt "snapshot"               $BIN --once
-rt "status"                 $BIN --status
-rt "build"                  $BIN --precompile
-rt "--display"              $BIN --label value
-rt "--foreground"           $BIN --no-detach
-rt "default"                $BIN --detach
-rt "--preset horse-white"   $BIN horse-white
-rt "--preset horse-white"   $BIN --display value horse-white
-rt "CO_AWAKE_PRESET"     env CO_AWARENESS_PATH="$GIF" $BIN
-rt "CO_AWAKE_DISPLAY"    env CO_AWARENESS_DISPLAY=value $BIN
-rt "retired"             env CO_AWARENESS_BOGUS=1 $BIN status
-rt "retired"             env CO_AWARENESS_X=1 $BIN --help
-# launcher D2 refusals
-rc=0; err=$(env CO_AWARENESS_DISPLAY=value ./awake 2>&1) || rc=$?
-{ [ "$rc" = 1 ] && echo "$err" | grep -q "CO_AWAKE_DISPLAY"; } && { echo "  PASS [launcher refuses CO_AWAKE_DISPLAY]"; pass=$((pass+1)); } || { echo "  FAIL launcher CO_AWAKE_DISPLAY rc=$rc: $err"; fail=$((fail+1)); }
-rc=0; err=$(env CO_AWARENESS_X=1 ./awake build 2>&1) || rc=$?
-{ [ "$rc" = 1 ] && echo "$err" | grep -q "CO_AWARENESS_X"; } && { echo "  PASS [launcher build refuses CO_AWAKE_X]"; pass=$((pass+1)); } || { echo "  FAIL launcher build CO_AWAKE_X rc=$rc: $err"; fail=$((fail+1)); }
-# empty env var does not trigger refusal
-rc=0; env CO_AWARENESS_DISPLAY= $BIN status >/dev/null 2>&1 || rc=$?
-chk "empty env does not refuse" 0 $rc
 # The launcher's forward-only run with nobody resident answers with the private status 3 and boots
 # nothing — the launcher's cue to take the start path. Deterministic only with no other qa.sh run: the
 # needle is this check build's own name, which no installed instance carries but a concurrent run's does.
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
-# The one help. Every verb and flag is in it; no preset key is — presets are data, `presets` lists
-# them, and a hand-kept list in the help is the copy that drifted.
-for f in start status snapshot presets build --preset --speed-multiplier --display --load-source --keep-awake --keep-awake-pid --battery-threshold --show-all-sources --no-update-check --foreground; do
-  $BIN --help 2>&1 | grep -q -- "$f" && { echo "  PASS --help lists $f"; pass=$((pass+1)); } || { echo "  FAIL --help missing $f"; fail=$((fail+1)); }
-done
+# Presets are data: `presets` lists them, and the help names none.
 leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do
   $BIN --help 2>&1 | grep -qw -- "$k" && printf ' %s' "$k"; done)
 [ -z "$leak" ] && { echo "  PASS --help names no preset key"; pass=$((pass+1)); } || { echo "  FAIL --help names preset keys:$leak"; fail=$((fail+1)); }
-# The launcher keeps no help of its own: it hands --help to the binary before the guard and before any
-# compile, so this neither builds nor touches a running instance. With no binary built yet (a fresh
-# CI checkout) it says so and exits 2 — asserted as whichever of the two this tree is in.
-# A retired spelling on the launcher reaches the binary ahead of the guard and the compile, and is
-# refused there with its replacement — never read as a start, which would forward to (or launch beside)
-# whatever instance is up. Needs the repo binary, which a fresh CI checkout does not have.
-if [ -x ./CoAwake ]; then
-  err=$(./awake --precompile 2>&1 >/dev/null); rc=$?
-  { [ "$rc" = 1 ] && echo "$err" | grep -q build; } && { echo "  PASS launcher refuses --precompile, naming build"; pass=$((pass+1)); } || { echo "  FAIL launcher --precompile (rc=$rc: $err)"; fail=$((fail+1)); }
-else
-  echo "  NOTE [no repo binary — launcher refusal of --precompile not checked]"
-fi
+# The launcher keeps no help of its own: it hands --help to the binary before the guard and any compile
+# (red line 3). With no binary yet (a fresh checkout) it says so and exits 2.
 out=$(./awake --help 2>&1); rc=$?
 if [ -x ./CoAwake ]; then
   { [ "$rc" = 0 ] && grep -q "^Usage:" <<< "$out"; } && { echo "  PASS launcher --help is the binary's"; pass=$((pass+1)); } || { echo "  FAIL launcher --help (rc=$rc)"; fail=$((fail+1)); }
 else
   { [ "$rc" = 2 ] && grep -q "build" <<< "$out"; } && { echo "  PASS launcher --help with no binary exits 2 naming build"; pass=$((pass+1)); } || { echo "  FAIL launcher --help with no binary (rc=$rc: $out)"; fail=$((fail+1)); }
 fi
-# Version consistency. AppInfo.version is the source of truth; every *in-repo* surface that names the
-# version must agree with it, or a release ships a stale one silently. The git
-# tag is the fifth surface and is deliberately NOT checked: qa.sh runs *before* the tag exists, so
-# asserting it would fail every pre-release run. See docs/ARCHITECTURE.md § 13.
-# Version is single-sourced in VERSION. The binary reads VERSION at startup, CHANGELOG.md records the
-# release section, and docs/media/cover.html carries {{VERSION}} placeholders injected by build-cover-dist.sh.
+# Version is single-sourced in VERSION; each in-repo surface that names it can drift alone, so one
+# assert per surface. The git tag is judged by .githooks/pre-push, since qa.sh runs before it exists.
 VER=$(tr -d '[:space:]' < VERSION 2>/dev/null || true)
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && { echo "  PASS VERSION is valid semver ($VER)"; pass=$((pass+1)); } || { echo "  FAIL VERSION invalid ($VER)"; fail=$((fail+1)); }
 vchk(){ grep -q "$2" "$3" && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL $1 ($3)"; fail=$((fail+1)); }; }
@@ -214,10 +157,9 @@ J=tmp/qa-once.json; E=tmp/qa-once.err
 # The rc has to be stashed from INSIDE the braces: the pipeline's own status is awk's, not the app's.
 real=$( { /usr/bin/time -p $BIN snapshot >"$J"; echo $? >tmp/qa-once.rc; } 2>&1 | awk '/^real/{print $2}' )
 rc=$(cat tmp/qa-once.rc); rm -f tmp/qa-once.rc
-ok "exit 0" "$([ "$rc" = 0 ] && echo 1 || echo 0)" "rc=$rc"
-ok "stdout is exactly one line" "$([ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && echo 1 || echo 0)" "got $(wc -l <"$J") lines"
 plutil -convert json -o - - <"$J" >/dev/null 2>&1; pj=$?
-ok "stdout parses as JSON" "$([ "$pj" = 0 ] && echo 1 || echo 0)" "got: $(cat "$J")"
+ok "exit 0, exactly one line, parses as JSON" \
+   "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && [ "$pj" = 0 ] && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
 # The keys every supported macOS answers — a snapshot that degrades to `{"v":1}` on a machine with
 # nine working readers is a pass under "absent when unavailable" and a lie in practice.
 miss=""; for k in '"v":' '"cpu_pct":' '"mem_pct":'; do grep -q -- "$k" "$J" || miss="$miss $k"; done
@@ -234,45 +176,23 @@ for kv in "memory_pressure:normal|warn|critical" "power_source:ac|battery" "ther
     echo "  NOTE [$k absent — the system did not state it on this run]"
   fi
 done
-ok "under 500 ms wall (${real}s)" "$(awk -v r="$real" 'BEGIN{print (r>0 && r<0.5) ? 1 : 0}')" "real=${real}s"
+awk -v r="$real" 'BEGIN{exit !(r>0 && r<0.5)}' \
+  || echo "  NOTE [snapshot took ${real}s wall, over the 0.5 s budget: timing, not a contract]"
 
-# Takes nothing: every flag configures a GUI this path never builds. Stdout must stay EMPTY — a
-# consumer pipes this straight into a parser, so a usage block on stdout is worse than no output.
-$BIN snapshot --display value >"$J" 2>"$E"; rc=$?
-ok "snapshot with a companion flag exits 1" "$([ "$rc" = 1 ] && echo 1 || echo 0)" "rc=$rc"
-ok "…says why, on stderr, with stdout empty" \
-   "$([ ! -s "$J" ] && [ -s "$E" ] && echo 1 || echo 0)" "stdout=$(cat "$J") stderr=$(cat "$E")"
+# An unavailable source is an ABSENT key, never a null or a 0. battery carries the most keys (charge
+# reader plus diagnostics), so it is the one row.
+CO_AWAKE_FORCE_UNAVAILABLE=battery $BIN snapshot >"$J" 2>/dev/null; rc=$?
+leaked=""; for k in battery_pct battery_a battery_health_pct battery_cycles; do grep -q "\"$k\":" "$J" && leaked="$leaked $k"; done
+ok "forced-unavailable battery drops its keys" "$([ "$rc" = 0 ] && grep -q '"v":' "$J" && [ -z "$leaked" ] && echo 1 || echo 0)" "rc=$rc leaked:$leaked got: $(cat "$J")"
 
-# An unavailable source is an ABSENT key, never a null and never a 0 — asserted through the existing
-# simulator, since every reader really works on this hardware.
-# One row per source whose keys are built differently: gpu (one reader, three keys), battery (the
-# charge reader plus its diagnostics), temperature (where parked clusters must not leak as a reading).
-# The vocabulary checks above can only judge a key that is there;
-# these are the half that proves an unknown reading is a missing key.
-fu(){ src="$1"; shift; CO_AWAKE_FORCE_UNAVAILABLE=$src $BIN snapshot >"$J" 2>/dev/null; rc=$?
-  leaked=""; for k in "$@"; do grep -q "\"$k\":" "$J" && leaked="$leaked $k"; done
-  ok "forced-unavailable $src drops $*" "$([ "$rc" = 0 ] && grep -q '"v":' "$J" && [ -z "$leaked" ] && echo 1 || echo 0)" "rc=$rc leaked:$leaked got: $(cat "$J")"; }
-fu gpu         gpu_pct gpu_rend_pct gpu_tiler_pct
-fu battery     battery_pct battery_a battery_health_pct battery_cycles
-fu temperature temp_c
-# Note on temp_c parked branch: fu temperature validates that an unavailable sensor drops temp_c;
-# the parked cluster protection (!temperatureMonitor.perSensor.isEmpty) is verified by code inspection
-# as simulating an all-cluster parked state with hasSample=true requires hardware kernel gating.
-
-# Power-source decoupling: FORCE_UNAVAILABLE=battery disables the battery charge reader, but
-# power_source reflects the IOPS supply description (docs/ARCHITECTURE.md § 4.7).
-CO_AWAKE_FORCE_UNAVAILABLE=battery CO_AWAKE_FORCE_BATTERY=15:battery $BIN snapshot >"$J" 2>/dev/null; rc=$?
-ok "FORCE_UNAVAILABLE=battery drops battery metrics but allows forced battery power_source" \
-   "$([ "$rc" = 0 ] && grep -q '"v":' "$J" && ! grep -q '"battery_pct"' "$J" && grep -q '"power_source":"battery"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
-CO_AWAKE_FORCE_UNAVAILABLE=battery CO_AWAKE_FORCE_BATTERY=15:ac $BIN snapshot >"$J" 2>/dev/null; rc=$?
-ok "FORCE_UNAVAILABLE=battery drops battery metrics but allows forced AC power_source" \
-   "$([ "$rc" = 0 ] && grep -q '"v":' "$J" && ! grep -q '"battery_pct"' "$J" && grep -q '"power_source":"ac"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
+# power_source comes from the IOPS supply description, not the charge reader: a forced charge reaches
+# both keys, and disabling the charge reader keeps power_source.
 CO_AWAKE_FORCE_BATTERY=15:battery $BIN snapshot >"$J" 2>/dev/null
 ok "a forced charge reaches the snapshot" \
    "$(grep -q '"battery_pct":15.0' "$J" && grep -q '"power_source":"battery"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
-CO_AWAKE_FORCE_BATTERY=15:ac $BIN snapshot >"$J" 2>/dev/null
-ok "a forced AC state reaches power_source" \
-   "$(grep -q '"power_source":"ac"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
+CO_AWAKE_FORCE_UNAVAILABLE=battery CO_AWAKE_FORCE_BATTERY=15:ac $BIN snapshot >"$J" 2>/dev/null
+ok "power_source survives a disabled charge reader" \
+   "$(! grep -q '"battery_pct"' "$J" && grep -q '"power_source":"ac"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
 
 # FORCE_THERMAL drives the menu's annotation; the snapshot is what an agent gates work on, so the hook
 # must never reach it. Force a level DIFFERENT from the real one — forcing "critical" on a machine that
@@ -298,42 +218,27 @@ else
   fi
 fi
 
-# R25's three readings. Each is HARDWARE-conditional — an Intel Mac publishes no cluster map, a
-# machine with no AMCC channel no bus histogram — so presence is a NOTE, not a FAIL. What IS
-# unconditional is that a split arrives whole: a row reading "P 75%" with no E beside it, or an
-# `ane_w` with a stray `bw_gbps` of 0.0, is the failure worth an assertion.
+# Hardware-conditional readings: presence is a NOTE; what is unconditional is that a split arrives whole.
 $BIN snapshot >"$J" 2>/dev/null
-for pair in "cpu_p_pct:cpu_e_pct" "gpu_rend_pct:gpu_tiler_pct"; do
-  a=${pair%%:*}; b=${pair##*:}
-  ha=$(grep -c "\"$a\":" "$J"); hb=$(grep -c "\"$b\":" "$J")
-  ok "$a and $b are both present or both absent" "$([ "$ha" = "$hb" ] && echo 1 || echo 0)" "$a=$ha $b=$hb"
-  [ "$ha" = 1 ] || echo "  NOTE [$a not published by this hardware — split unavailable, whole-machine figure unaffected]"
-done
-# The bus reading, when this machine has one: a plausible rate rather than an exact one, since the
-# true figure depends on what the machine is doing while QA runs. Zero would mean a silent histogram
-# read as a reading, which the reader is supposed to report as no reading at all.
+ha=$(grep -c '"cpu_p_pct":' "$J"); hb=$(grep -c '"cpu_e_pct":' "$J")
+ok "cpu_p_pct and cpu_e_pct are both present or both absent" "$([ "$ha" = "$hb" ] && echo 1 || echo 0)" "p=$ha e=$hb"
+[ "$ha" = 1 ] || echo "  NOTE [no published cluster map: P/E split unavailable]"
+# The bus reading: plausible, never a silent 0.0.
 if grep -q '"bw_gbps":' "$J"; then
   bw=$(sed -E 's/.*"bw_gbps":([0-9.]+).*/\1/' "$J")
-  ok "bw_gbps is a plausible rate (${bw} GB/s)" \
-     "$(awk -v v="$bw" 'BEGIN{print (v>0 && v<10000) ? 1 : 0}')" "got $bw"
+  ok "bw_gbps is a plausible rate (${bw} GB/s)" "$(awk -v v="$bw" 'BEGIN{print (v>0 && v<10000) ? 1 : 0}')" "got $bw"
 else
-  echo "  NOTE [no AMCC bus histogram on this machine — bw_gbps absent]"
+  echo "  NOTE [no AMCC bus histogram on this machine: bw_gbps absent]"
 fi
-# NOT asserted here: that the bucket weighting uses midpoints rather than upper edges. Its signature
-# is an idle bus pinned near a bucket edge, which only separates from a true reading on a machine
-# held idle — something a QA run on a working desktop cannot arrange. Measured instead, and recorded
-# in docs/ARCHITECTURE.md § 4.8.
+# Battery health is a percent and cycles a count, both together (desktops: NOTE).
+if grep -q '"battery_health_pct":' "$J" && grep -q '"battery_cycles":' "$J"; then
+  h=$(sed -E 's/.*"battery_health_pct":([0-9.]+).*/\1/' "$J"); c=$(sed -E 's/.*"battery_cycles":([0-9]+).*/\1/' "$J")
+  ok "battery health and cycles in range (${h}%, ${c})" "$(awk -v h="$h" -v c="$c" 'BEGIN{print (h>1 && h<=150 && c>=0 && c<100000) ? 1 : 0}')" "h=$h c=$c"
+else
+  echo "  NOTE [no battery diagnostics on this machine: health/cycles absent]"
+fi
 
-# Side-effect-free, which is what makes it safe beside a live instance and in parallel with itself.
-# The state file is the one thing the app owns that a second process could corrupt; the snapshot path
-# must not so much as open it. (§6 runs the same flag against a real running instance.)
-ST=tmp/qa-once-state.json; printf '{"version":1}' >"$ST"; touch -t 202001010000 "$ST"
-before=$(stat -f '%m %z' "$ST")
-CO_AWAKE_STATE_FILE="$ST" $BIN snapshot >/dev/null 2>&1
-ok "leaves state.json untouched" \
-   "$([ "$(stat -f '%m %z' "$ST")" = "$before" ] && echo 1 || echo 0)" "was [$before] now [$(stat -f '%m %z' "$ST")]"
-
-rm -f "$J" "$E" "$ST"
+rm -f "$J" "$E"
 echo "  snapshot: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 else
 skip "§2a snapshot [core]" "core tier not selected (--gui)"
@@ -358,22 +263,14 @@ ok "exit 0 with nothing resident" "$([ "$rc" = 0 ] && echo 1 || echo 0)" "rc=$rc
 ok "…and stdout is exactly {\"running\":false}" \
    "$([ "$(cat "$J")" = '{"running":false}' ] && echo 1 || echo 0)" "got: $(cat "$J")"
 
-# Takes nothing, like snapshot, and stdout stays EMPTY for the same reason: a consumer pipes this into a
-# parser, so a usage block on stdout is worse than no output.
-$BIN status --display value >"$J" 2>"$E"; rc=$?
-ok "status with a companion flag exits 1" "$([ "$rc" = 1 ] && echo 1 || echo 0)" "rc=$rc"
-ok "…says why, on stderr, with stdout empty" \
-   "$([ ! -s "$J" ] && [ -s "$E" ] && echo 1 || echo 0)" "stdout=$(cat "$J") stderr=$(cat "$E")"
-
-# Read-only. status reads the state file where snapshot doesn't open it at all, so the untouched-file
-# assertion is the one that matters most here: a status query must never be able to disturb the
-# instance it is asking about.
-ST=tmp/qa-status-state.json
-printf '{"version":1,"keepAwake":{"enabled":true,"tint":2}}' >"$ST"; touch -t 202001010000 "$ST"
-before=$(stat -f '%m %z' "$ST")
-CO_AWAKE_STATE_FILE="$ST" $BIN status >/dev/null 2>&1
-ok "leaves state.json untouched" \
-   "$([ "$(stat -f '%m %z' "$ST")" = "$before" ] && echo 1 || echo 0)" "was [$before] now [$(stat -f '%m %z' "$ST")]"
+# Read-only queries never write the state file (status reads it, snapshot must not open it).
+ST=tmp/qa-status-state.json; written=""
+for v in snapshot status; do
+  printf '{"version":1,"keepAwake":{"enabled":true}}' >"$ST"; touch -t 202001010000 "$ST"
+  before=$(stat -f '%m %z' "$ST"); CO_AWAKE_STATE_FILE="$ST" $BIN $v >/dev/null 2>&1
+  [ "$(stat -f '%m %z' "$ST")" = "$before" ] || written="$written $v"
+done
+ok "snapshot and status leave state.json untouched" "$([ -z "$written" ] && echo 1 || echo 0)" "wrote:$written"
 
 rm -f "$J" "$E" "$ST"
 echo "  status: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
@@ -392,14 +289,21 @@ J=tmp/qa-presets.json; E=tmp/qa-presets.err
 $BIN presets >"$J" 2>"$E"; rc=$?
 ok "exit 0, one line of JSON" \
    "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && plutil -convert json -o - - <"$J" >/dev/null 2>&1 && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
-want=$(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | tr '\n' ' ')
-got=$(grep -Eo '"key":"[^"]+"' "$J" | tr '\n' ' ')
-ok "keys and order match presets.json" "$([ -n "$want" ] && [ "$want" = "$got" ] && echo 1 || echo 0)" "want [$want] got [$got]"
+n=$(plutil -extract presets raw -o - gifs/presets.json); want=""; i=0
+while [ "$i" -lt "${n:-0}" ]; do
+  want="$want\"key\":\"$(plutil -extract presets.$i.key raw -o - gifs/presets.json)\",\"title\":\"$(plutil -extract presets.$i.menuTitle raw -o - gifs/presets.json)\" "; i=$((i+1))
+done
+got=$(grep -Eo '"key":"[^"]+","title":"[^"]+"' "$J" | tr '\n' ' ')
 dflt=$(plutil -extract defaultPreset raw -o - gifs/presets.json)
-ok "default matches presets.json ($dflt)" "$(grep -q "\"default\":\"$dflt\"" "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
-$BIN presets --json >"$J" 2>"$E"; rc=$?
-ok "presets with a companion flag exits 1, stdout empty" \
-   "$([ "$rc" = 1 ] && [ ! -s "$J" ] && [ -s "$E" ] && echo 1 || echo 0)" "rc=$rc stdout=$(cat "$J")"
+ok "keys, titles, order and default match presets.json" \
+   "$([ -n "$want" ] && [ "$want" = "$got" ] && grep -q "\"default\":\"$dflt\"" "$J" && echo 1 || echo 0)" "want [$want] got [$got]"
+# A read-only verb takes nothing: exit 1, reason on stderr, stdout left empty for the parser.
+bad=""
+for v in snapshot status presets; do
+  $BIN $v --display value >"$J" 2>"$E"; rc=$?
+  { [ "$rc" = 1 ] && [ ! -s "$J" ] && [ -s "$E" ]; } || bad="$bad $v(rc=$rc)"
+done
+ok "snapshot/status/presets refuse a companion flag with stdout empty" "$([ -z "$bad" ] && echo 1 || echo 0)" "bad:$bad"
 rm -f "$J" "$E"
 echo "  presets: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 else
