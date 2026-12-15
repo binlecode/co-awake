@@ -274,7 +274,6 @@ tests/qa.sh --help
 | `core` | §1 build (warning-clean) · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets` · §2d pre-push hook fixtures | No | Primary gate — must pass before a release; headless-safe |
 | `gui` | §3 launch lifecycle · §3a–§3i Keep Awake / persistence / status item geometry / sleep assertions / animation driver / kernel thermal · §3j `status` and §3k idempotent `start` against a live instance · §5 reader readouts · §4 error paths | Yes (WindowServer) | Local only — needs a logged-in Mac; not run in CI |
 | `--all` | adds §6 launcher + singleton (signals only its own pids; NOTE when singleton=true) | — | Manual — run locally before a release |
-| manual | the owner opens the menu once after each upgrade + the eyes-only checks — never scripted | — | Hands and eyes; a NOTE in the tiers above is an unanswered case, not a pass |
 
 Every check launches the real binary and asserts a real side effect (a `caffeinate` child, a state
 file, the live status item's geometry and readout) — never a re-ported copy of the app's logic, which

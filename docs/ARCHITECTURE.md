@@ -698,7 +698,7 @@ agent reading `status`.
 
 **Verification boundary:** the routing of Option-click, plain click and right-click, and the composed
 first-row title, are not machine-testable: injecting a modified click or reading the title needs
-Accessibility (TCC), which no hook in this project requires. They are covered by the owner's post-upgrade menu check (§ 13).
+Accessibility (TCC), which no hook in this project requires. They are not verified (§ 13).
 
 ---
 
@@ -974,12 +974,13 @@ does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push t
 instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
 directions.
 
-**The menu is checked by eye, once, after each upgrade.** Without Accessibility (TCC) a shell
-cannot read an `NSMenu`, and no `LOG_*` hook carries the first row's title, submenu nesting, enabled
-state or selection marks. What *is* scripted is every effect behind them: the setters, the Keep Awake
-lifecycles and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. The structure itself is the
-owner opening the menu once after each resident upgrade ([`ADLC.md`](../ADLC.md) § 3). Any
+**The menu itself is not verified.** Without Accessibility (TCC) a shell cannot read an `NSMenu`, and
+no `LOG_*` hook carries the first row's title, submenu nesting, enabled state, selection marks, click
+routing, VoiceOver speech or keyboard reach. What *is* scripted is every effect behind them: the
+setters, the Keep Awake lifecycles and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. Any
 hand-started instance runs with an isolated `CO_AWAKE_STATE_FILE`.
+
+- Declined: a manual menu walk or an Accessibility menu dump as release evidence. It needs TCC and a human per release, and catches only what scripted effects already cover. Reopen when: a menu regression ships with `qa.sh` all green.
 
 - Declined: A `CO_AWAKE_LOG_MENU` hook (or a first-row field on `LOG_AWAKE`) so `qa.sh` can assert menu structure. A new or widened hook is an interface change to the observability set. Reopen when: A first-row or submenu text regression ships with `qa.sh` all green, or CI without TCC must assert the first row's text.
 

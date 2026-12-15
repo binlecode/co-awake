@@ -6068,8 +6068,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     //      reliably catch and which tests/label.swift can only reason about via font metrics.
     //
     // A status item's button lives in its own NSStatusBarWindow, whose frame is the slot. Reading it is
-    // the app inspecting its own window, so unlike a screenshot (Screen Recording) or a menu dump
-    // (Accessibility) it needs no TCC grant at all — which is what makes it scriptable in qa.sh §3.
+    // the app inspecting its own window, so unlike a screenshot (Screen Recording) or an Accessibility
+    // menu read it needs no TCC grant at all — which is what makes it scriptable in qa.sh §3.
     private func logSlotGeometry() {
         guard ProcessInfo.processInfo.environment["CO_AWAKE_LOG_SLOTS"] == "1" else { return }
         func frame(_ item: NSStatusItem?) -> String {

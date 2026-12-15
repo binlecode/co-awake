@@ -1,6 +1,6 @@
 # PLAN — simplification and cleanup (v4.0.0)
 
-Status: **approved** by the Master, locked at `f0d899b`; amended 2026-12-13 by D13–D16 below
+Status: **approved** by the Master, locked at `f0d899b`; amended 2026-12-13 by D13–D16 and 2026-12-15 by D17 below
 (Master decisions in session). One-way doors: CLI flags, env vars, `state.json` schema, `snapshot`
 schema, cover page. Baseline `<base>` = `7ff68b1` (v3.3.3); implementation follows `ADLC.md`.
 
@@ -42,6 +42,7 @@ fewer approval round-trips. This is a MAJOR release: `v4.0.0`.
 | D14 | Remove `CO_AWAKE_UPDATE_CHECK`; reclassify `CO_AWAKE_BIN_NAME` as launcher→binary plumbing (like `CO_AWAKE_FORWARD_ONLY`), not Public API; keep `CO_AWAKE_LOG_FILE` and add one detached-launch case; assert presets `title` | Master, 2026-12-13. Public API without a test is either tested or dropped |
 | D15 | Remove `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS` | Master, 2026-12-13. `snapshot` exposes the same reading (`battery_health_pct`, `battery_cycles`), which becomes the test |
 | D16 | S3–S6 plus the `tests/qa.sh` contract pruning land as **one deletion change set with one review**; gate wall time measured before/after on this Mac | Master, 2026-12-13. Per-stage reviews mostly re-checked deletions |
+| D17 | Drop the manual menu walk and any post-upgrade menu check; delete `tests/menu-dump.applescript`; the menu itself is declared unverified | Master, 2026-12-15. Human menu checks were noise; scripted effects cover the behavior |
 
 ## 2. Stages
 
@@ -121,7 +122,7 @@ Process change: independent review under `git show 7ff68b1:ADLC.md`, then Master
   - §3k "a launch-only flag is refused and nothing changes": keep, using `--no-update-check`
     instead (still launch-only after D5).
 
-### S5 — Menu cuts (post-upgrade menu check)
+### S5 — Menu cuts
 
 - Tint: `KeepAwakeColor`, ten `Tuning.keepAwakeBar*Dark/Light` colors → one pair, the tint
   submenu, `activeKeepAwakeColor`, `usesColorBarTint`, `activeColorRaw` in render signatures,
@@ -130,7 +131,7 @@ Process change: independent review under `git show 7ff68b1:ADLC.md`, then Master
   the "value matching no row marks Custom…" logic. A CLI value matching no row: no row ticked; the
   parent title already shows the value (`: 25%`, countdown). Keep `PromptField` only if
   `promptKeepAwakeBoundProcess` still uses it.
-- Evidence: the owner opens the menu once after upgrading (ADLC §3).
+- Evidence: none for the menu itself (D17); effects are covered by `tests/qa.sh`.
 
 ### S6 — Telemetry cuts and `snapshot` v2
 
