@@ -102,12 +102,6 @@ else
   echo "  NOTE no registered gui-domain job to stand in for the login item; restart line not checked"
 fi
 
-say "refusal of retired CO_AWARENESS_HOME"
-rc=0; CO_AWARENESS_HOME="$ROOT/share/co-awake" bash install.sh >/dev/null 2>&1 || rc=$?
-chk "$rc" 1 "install.sh refuses CO_AWARENESS_HOME"
-rc=0; CO_AWARENESS_HOME="$ROOT/share/co-awake" bash uninstall.sh --yes >/dev/null 2>&1 || rc=$?
-chk "$rc" 1 "uninstall.sh refuses CO_AWARENESS_HOME"
-
 rm -rf "$ROOT"
 printf '\n'
 [ "$fail" = 0 ] && { echo "install-smoke: ALL PASS"; exit 0; } || { echo "install-smoke: $fail FAIL"; exit 1; }

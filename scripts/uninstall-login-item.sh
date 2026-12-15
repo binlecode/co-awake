@@ -4,15 +4,6 @@
 # (no receipts DB, no Background Task Management entry). Safe to run repeatedly.
 set -euo pipefail
 
-for entry in $(env | grep -E "^CO_AWARENESS_[^=]+=" || true); do
-  var="${entry%%=*}"
-  val="${entry#*=}"
-  if [ -n "$val" ]; then
-    echo "error: $var is retired; see --help for current CO_AWAKE_* environment variables." >&2
-    exit 1
-  fi
-done
-
 LABEL="com.binle.coawake"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG="$HOME/Library/Logs/co-awake.log"

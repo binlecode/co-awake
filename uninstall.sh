@@ -12,15 +12,6 @@
 # Flags: --yes (don't prompt before deleting the install dir), -h/--help.
 set -euo pipefail
 
-for entry in $(env | grep -E "^CO_AWARENESS_[^=]+=" || true); do
-  var="${entry%%=*}"
-  val="${entry#*=}"
-  if [ -n "$val" ]; then
-    printf "\033[1;31merror:\033[0m %s is retired; see --help for current CO_AWAKE_* environment variables.\n" "$var" >&2
-    exit 1
-  fi
-done
-
 INSTALL_DIR="${CO_AWAKE_HOME:-$HOME/.local/share/co-awake}"
 BIN_DIR="${BIN_DIR:-$HOME/.local/bin}"
 LAUNCHER_NAME="awake"

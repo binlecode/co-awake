@@ -53,13 +53,6 @@ EOF
 }
 
 main() {
-  for entry in $(env | grep -E "^CO_AWARENESS_[^=]+=" || true); do
-    var="${entry%%=*}"
-    val="${entry#*=}"
-    if [ -n "$val" ]; then
-      die "$var is retired; see --help for current CO_AWAKE_* environment variables."
-    fi
-  done
   local DO_LOGIN="prompt"   # prompt | yes
 
   while [ $# -gt 0 ]; do

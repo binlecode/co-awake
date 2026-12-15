@@ -11,15 +11,6 @@
 #   ./scripts/install-login-item.sh --keep-awake 4h        # arm Keep Awake at every login
 set -euo pipefail
 
-for entry in $(env | grep -E "^CO_AWARENESS_[^=]+=" || true); do
-  var="${entry%%=*}"
-  val="${entry#*=}"
-  if [ -n "$val" ]; then
-    echo "error: $var is retired; see --help for current CO_AWAKE_* environment variables." >&2
-    exit 1
-  fi
-done
-
 LABEL="com.binle.coawake"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 LOG_DIR="$HOME/Library/Logs"

@@ -73,7 +73,7 @@ private struct SemVer: Comparable, CustomStringConvertible {
 
 // Detects whether a newer release exists by reading the origin remote's release tags. Uses
 // `git ls-remote` rather than the GitHub API: no token, no rate limit, and it honors the checkout's
-// actual origin (forks, and the CO_AWARENESS_REPO_URL test override). Fail-silent by design —
+// actual origin (forks, and the CO_AWAKE_REPO_URL test override). Fail-silent by design —
 // any failure (offline, git missing, non-zero exit) yields nil, never an error surfaced to the user.
 private enum UpdateChecker {
     // Result of running git: exit status plus captured stdout/stderr. nil (from runGit) means git
@@ -180,7 +180,7 @@ private enum UpdateChecker {
 // The build command is NOT duplicated here. The launcher owns it behind `build`, so the flags
 // cannot drift: if they did, the launcher's mtime check would just recompile at restart and this whole
 // path would silently stop buying anything. The launcher path comes from the same
-// CO_AWARENESS_LAUNCHER marker `Restarter.mode` reads — no marker means we were not started by
+// CO_AWAKE_LAUNCHER marker `Restarter.mode` reads — no marker means we were not started by
 // the launcher, which is also exactly the case that gets no Restart button.
 private enum Builder {
     // nil when there is no launcher to build through. Otherwise (ok, message), with the launcher's
@@ -491,7 +491,7 @@ private enum Tuning {
     static let labelBandwidthCeiling = 999.9  // DRAM bus, one decimal
     // Slack between the text and the slot's content box, on top of the ~16pt of chrome AppKit adds to
     // every status item window regardless. 4pt because that is what AppKit's own variableLength sizing
-    // uses: measured with CO_AWARENESS_LOG_SLOTS, an auto-sized slot holding a 66.8pt string
+    // uses: measured with CO_AWAKE_LOG_SLOTS, an auto-sized slot holding a 66.8pt string
     // reported an 87pt window — 16 chrome + 71 content — so matching it keeps the reserved slot visually
     // identical to the native one at its widest, with none of the dead space a generous guess would leave
     // on the widest source (network reserves ~125pt of glyphs). Enough to absorb any rounding between
@@ -929,7 +929,7 @@ private enum LoadSource: Int, CaseIterable {
 // The single menu-bar item's display mode. Mutually exclusive by design: `.gif` shows the animated
 // creature; `.trace` shows the compact post-modern sparkline chart; `.value` shows the live telemetry
 // reading (e.g. "CPU 45%"). Only ONE representation is ever displayed at a time, eliminating dual-slot
-// jitter and foreign item scatter. Parsed from `--display <gif|trace|value>` / CO_AWARENESS_DISPLAY.
+// jitter and foreign item scatter. Parsed from `--display <gif|trace|value>` / CO_AWAKE_DISPLAY.
 private enum DisplayMode: String, CaseIterable {
     case gif
     case trace
@@ -953,17 +953,8 @@ private enum DisplayMode: String, CaseIterable {
         }
     }
 
-    static func fromSavedState(display: String?, legacyLabel: String?) -> DisplayMode? {
-        if let mode = display.flatMap(DisplayMode.parse) { return mode }
-        if let legacy = legacyLabel?.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) {
-            switch legacy {
-            case "value": return .value
-            case "chart", "trace": return .trace
-            default: return .gif
-            }
-        }
-        return nil
-    }
+
+
 }
 
 // Keep-awake bar tint options. A registry (menu title + per-appearance tint) so the menu items, the
@@ -1011,9 +1002,6 @@ private enum KeepAwakeColor: Int, CaseIterable {
 // the binding's primary signal is the kqueue exit event and this is only its fallback (see
 // startKeepAwakeProcessMonitor).
 private enum ProcessProbe {
-    static func isLegacyWriterRunning() -> Bool {
-        bestMatch("CoAwareness", newest: false) != nil
-    }
     static func isAlive(_ pid: pid_t) -> Bool {
         guard pid > 0 else { return false }
         if kill(pid, 0) == 0 { return true }
@@ -1164,7 +1152,7 @@ private enum KeepAwakeDuration: Equatable {
         return formatter.string(from: date)
     }
 
-    // `--keep-awake <value>` / CO_AWARENESS_KEEP_AWAKE. Accepts "on"/"indefinite" (no window)
+    // `--keep-awake <value>` / CO_AWAKE_KEEP_AWAKE. Accepts "on"/"indefinite" (no window)
     // or unit-suffixed durations, combinable: "30m", "2h", "1h30m", "90s". nil = unparseable, which the
     // caller turns into a warning + off rather than a launch failure.
     //
@@ -1276,29 +1264,29 @@ private struct Config {
     // .cpu, never a launch failure), so the app receives a concrete source, not a raw string.
     let loadSource: LoadSource
     let loadSourceExplicit: Bool
-    // Debug/test hook: if CO_AWARENESS_EXIT_AFTER=<seconds> (>0) is set, the app
+    // Debug/test hook: if CO_AWAKE_EXIT_AFTER=<seconds> (>0) is set, the app
     // self-terminates after that many seconds. Lets a smoke test exit 0 on its own instead of
     // an external kill/timeout against the blocking AppKit run loop. nil = run until quit.
     let exitAfterSeconds: TimeInterval?
     // Whether to probe origin's release tags on launch (and enable the manual "Check for Updates…").
-    // Default true; disabled by --no-update-check or CO_AWARENESS_UPDATE_CHECK ∈ {0,false,no}.
+    // Default true; disabled by --no-update-check or CO_AWAKE_UPDATE_CHECK ∈ {0,false,no}.
     let updateCheckEnabled: Bool
     // Launch default for the multi-source dashboard mode. Default false (active-only sampling);
-    // enabled by --show-all-sources or CO_AWARENESS_SHOW_ALL ∈ {1,true,yes}. Still runtime-
+    // enabled by --show-all-sources or CO_AWAKE_SHOW_ALL ∈ {1,true,yes}. Still runtime-
     // toggleable from the menu regardless.
     let showAllSources: Bool
-    // Keep Awake at launch, from --keep-awake / CO_AWARENESS_KEEP_AWAKE. nil = not requested
+    // Keep Awake at launch, from --keep-awake / CO_AWAKE_KEEP_AWAKE. nil = not requested
     // (the persisted window, if any, is restored instead). Launch-time arming only; arming an
     // instance that is already running goes through IntentForwarder instead.
     let keepAwake: KeepAwakeLaunchOption?
     // Keep Awake's battery release point, from --battery-threshold /
-    // CO_AWARENESS_BATTERY_THRESHOLD, as a charge FRACTION (0.20), already clamped. nil = neither
+    // CO_AWAKE_BATTERY_THRESHOLD, as a charge FRACTION (0.20), already clamped. nil = neither
     // flag nor env given, which is distinct from `0`: absent lets the saved setting stand, while `0` is
     // an explicit "never release on charge alone". Three states, not two — the asymmetry with `label`
     // is that here "off" is a value rather than a mode.
     let batteryThreshold: Double?
 
-    // `--battery-threshold <pct|off>` / CO_AWARENESS_BATTERY_THRESHOLD → a charge fraction, or
+    // `--battery-threshold <pct|off>` / CO_AWAKE_BATTERY_THRESHOLD → a charge fraction, or
     // nil if the text is not a form we accept (the caller warns and falls back).
     //
     // WHOLE PERCENTS ONLY: `20` and `20%` mean 20%, while `0.20` is refused rather than guessed at.
@@ -1327,45 +1315,6 @@ private struct Config {
             ? "off" : "\(Int((fraction * Tuning.percentScale).rounded()))%"
     }
 
-    // Spellings the verb-first grammar does not accept, each refused with the replacement it names
-    // (exit 1). Refused rather than translated: a second spelling is a second entry to keep alive.
-    private static let retiredSpellings: [String: String] = [
-        "set": "`set` is `start`: pass the same flags to `start` (or on their own) and a running instance is updated in place",
-        "--set": "`--set` is `start`: pass the same flags to `start` (or on their own) and a running instance is updated in place",
-        "--once": "`--once` is the `snapshot` command",
-        "--status": "`--status` is the `status` command",
-        "--precompile": "`--precompile` is the `build` command",
-        "--label": "`--label` is not accepted; use --display <gif|trace|value>",
-        "--no-detach": "`--no-detach` is `--foreground`",
-        "--detach": "`--detach` is not accepted; detached is the default",
-    ]
-    private static let retiredEnvironment: [String: String] = [
-        "CO_AWARENESS_PRESET": "CO_AWARENESS_PRESET is CO_AWAKE_PRESET",
-        "CO_AWARENESS_PATH": "CO_AWARENESS_PATH is CO_AWAKE_PRESET",
-        "CO_AWARENESS_DISPLAY": "CO_AWARENESS_DISPLAY is CO_AWAKE_DISPLAY",
-        "CO_AWARENESS_LABEL": "CO_AWARENESS_LABEL is not read; use CO_AWAKE_DISPLAY",
-        "CO_AWARENESS_LOAD_SOURCE": "CO_AWARENESS_LOAD_SOURCE is CO_AWAKE_LOAD_SOURCE",
-        "CO_AWARENESS_KEEP_AWAKE": "CO_AWARENESS_KEEP_AWAKE is CO_AWAKE_KEEP_AWAKE",
-        "CO_AWARENESS_KEEP_AWAKE_PID": "CO_AWARENESS_KEEP_AWAKE_PID is CO_AWAKE_KEEP_AWAKE_PID",
-        "CO_AWARENESS_BATTERY_THRESHOLD": "CO_AWARENESS_BATTERY_THRESHOLD is CO_AWAKE_BATTERY_THRESHOLD",
-        "CO_AWARENESS_EXIT_AFTER": "CO_AWARENESS_EXIT_AFTER is CO_AWAKE_EXIT_AFTER",
-        "CO_AWARENESS_UPDATE_CHECK": "CO_AWARENESS_UPDATE_CHECK is CO_AWAKE_UPDATE_CHECK",
-        "CO_AWARENESS_SHOW_ALL": "CO_AWARENESS_SHOW_ALL is CO_AWAKE_SHOW_ALL",
-        "CO_AWARENESS_STATE_FILE": "CO_AWARENESS_STATE_FILE is CO_AWAKE_STATE_FILE",
-        "CO_AWARENESS_FORCE_THERMAL": "CO_AWARENESS_FORCE_THERMAL is CO_AWAKE_FORCE_THERMAL",
-        "CO_AWARENESS_FORCE_BATTERY": "CO_AWARENESS_FORCE_BATTERY is CO_AWAKE_FORCE_BATTERY",
-        "CO_AWARENESS_FORCE_UNAVAILABLE": "CO_AWARENESS_FORCE_UNAVAILABLE is CO_AWAKE_FORCE_UNAVAILABLE",
-        "CO_AWARENESS_LOG_SLOTS": "CO_AWARENESS_LOG_SLOTS is CO_AWAKE_LOG_SLOTS",
-        "CO_AWARENESS_LOG_ASSERTIONS": "CO_AWARENESS_LOG_ASSERTIONS is CO_AWAKE_LOG_ASSERTIONS",
-        "CO_AWARENESS_LOG_AWAKE": "CO_AWARENESS_LOG_AWAKE is CO_AWAKE_LOG_AWAKE",
-        "CO_AWARENESS_LOG_ANIMATION": "CO_AWARENESS_LOG_ANIMATION is CO_AWAKE_LOG_ANIMATION",
-        "CO_AWARENESS_LOG_THERMAL": "CO_AWARENESS_LOG_THERMAL is CO_AWAKE_LOG_THERMAL",
-        "CO_AWARENESS_LOG_BATTERY_DIAGNOSTICS": "CO_AWARENESS_LOG_BATTERY_DIAGNOSTICS is CO_AWAKE_LOG_BATTERY_DIAGNOSTICS",
-        "CO_AWARENESS_LOG_FILE": "CO_AWARENESS_LOG_FILE is CO_AWAKE_LOG_FILE",
-        "CO_AWARENESS_HOME": "CO_AWARENESS_HOME is CO_AWAKE_HOME",
-        "CO_AWARENESS_REPO_URL": "CO_AWARENESS_REPO_URL is CO_AWAKE_REPO_URL",
-    ]
-
     // The first argument. Omitted, or a flag, means `start`. `build` is the launcher's — it compiles
     // the source this binary was built from — and is named here only to refuse it with a pointer.
     enum Verb: String {
@@ -1373,29 +1322,12 @@ private struct Config {
     }
 
     static func parse() -> ParseResult? {
-        let env = ProcessInfo.processInfo.environment
-        for (name, hint) in retiredEnvironment where env[name]?.isEmpty == false {
-            fputs("\(AppInfo.name): \(hint). Run with --help for the current CO_AWAKE_* environment variables.\n", stderr)
-            return nil
-        }
-        for (key, val) in env where key.hasPrefix("CO_AWARENESS_") && !val.isEmpty {
-            fputs("\(AppInfo.name): `\(key)` is retired; see --help for the current CO_AWAKE_* environment variables.\n", stderr)
-            return nil
-        }
-
         var args = Array(CommandLine.arguments.dropFirst())
 
         if args.contains("--help") || args.contains("-h") {
             printUsage()
             return .help
         }
-        // A retired verb only counts in the verb slot; a retired flag counts anywhere a flag can stand.
-        for (index, arg) in args.enumerated() {
-            guard let hint = retiredSpellings[arg], index == 0 || arg.hasPrefix("-") else { continue }
-            fputs("co-awake: \(hint). Run with --help for the full grammar.\n", stderr)
-            return nil
-        }
-
         let verb = args.first.flatMap(Verb.init(rawValue:))
         switch verb {
         case .status?, .snapshot?, .presets?:
@@ -1499,12 +1431,8 @@ private struct Config {
             }
         }
 
-        for (name, hint) in retiredEnvironment where env[name]?.isEmpty == false {
-            fputs("co-awake: \(hint).\n", stderr)
-            return nil
-        }
         // Flag over env, for launch and forward alike, so both paths read one request. An empty env
-        // value is absent: `CO_AWARENESS_DISPLAY=` must not read as an explicit value.
+        // value is absent: `CO_AWAKE_DISPLAY=` must not read as an explicit value.
         func fromEnvironment(_ current: String?, _ name: String) -> String? {
             if let current { return current }
             guard let raw = env[name], !raw.isEmpty else { return nil }
@@ -1839,8 +1767,6 @@ private struct PersistedState: Codable {
     struct Settings: Codable {
         // DisplayMode.rawValue ("gif", "trace", "value")
         var displayMode: String?
-        // Legacy migration: decode saved labelMode if displayMode is absent
-        var labelMode: String?
         // The Keep Awake battery release point, as a charge FRACTION (0.20 = 20%) — the same unit the
         // live property holds, not the whole percent the CLI takes, so the value round-trips exactly
         // and every reader stays in one unit. `0` is a real value (never release on charge alone) and
@@ -1870,7 +1796,7 @@ private enum StateStore {
     private static let directoryName = "co-awake"
     private static let fileName = "state.json"
 
-    // Test scaffolding, like CO_AWARENESS_EXIT_AFTER: point the state file somewhere under
+    // Test scaffolding, like CO_AWAKE_EXIT_AFTER: point the state file somewhere under
     // tmp/ so a smoke test never touches the real Application Support directory.
     static var fileURL: URL? {
         if let override = ProcessInfo.processInfo.environment["CO_AWAKE_STATE_FILE"],
@@ -1887,7 +1813,7 @@ private enum StateStore {
     // The spool a forwarding `start` writes into: one file per request, never a shared one. Concurrent
     // forwards each own their file, so none can overwrite another's — a single merged file would need
     // a lock between forwarders, which this unprivileged, daemon-free path does not have. Beside the
-    // state file, so CO_AWARENESS_STATE_FILE moves both together.
+    // state file, so CO_AWAKE_STATE_FILE moves both together.
     static var intentDirectoryURL: URL? {
         fileURL?.deletingLastPathComponent().appendingPathComponent("intents", isDirectory: true)
     }
@@ -1953,43 +1879,6 @@ private enum StateStore {
             }
         }
         return taken
-    }
-
-    // One-time silent migration from the directory this app used before it was renamed (R26). The
-    // legacy name appears here and nowhere else. Moves only when the CURRENT directory is absent, so
-    // a machine that already migrated — or that never had the old name — is never touched twice;
-    // failure is silent, like every other StateStore path. Deliberately not part of `fileURL`:
-    // `status` must stay read-only (§ 8.3), so only the GUI boot path calls this.
-    static func migrateLegacyDirectoryIfNeeded() {
-        if let override = ProcessInfo.processInfo.environment["CO_AWAKE_STATE_FILE"], !override.isEmpty {
-            return
-        }
-        guard let base = try? FileManager.default.url(
-            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true
-        ) else { return }
-        let currentDir = base.appendingPathComponent(directoryName, isDirectory: true)
-        let currentStateFile = currentDir.appendingPathComponent(fileName)
-        if FileManager.default.fileExists(atPath: currentStateFile.path) {
-            return
-        }
-        if ProcessProbe.isLegacyWriterRunning() {
-            return
-        }
-        let legacyNames = ["co-awareness", "menubar-load-runner"]
-        for legacyName in legacyNames {
-            let legacyDir = base.appendingPathComponent(legacyName, isDirectory: true)
-            let legacyStateFile = legacyDir.appendingPathComponent(fileName)
-            guard FileManager.default.fileExists(atPath: legacyStateFile.path) else { continue }
-            if !FileManager.default.fileExists(atPath: currentDir.path) {
-                if (try? FileManager.default.moveItem(at: legacyDir, to: currentDir)) != nil {
-                    return
-                }
-            }
-            if !FileManager.default.fileExists(atPath: currentStateFile.path) {
-                try? FileManager.default.moveItem(at: legacyStateFile, to: currentStateFile)
-                return
-            }
-        }
     }
 
     static func load() -> PersistedState? {
@@ -2913,9 +2802,9 @@ enum KernelThermalPressure: String {
         }
     }
 
-    // Debug/test hook: CO_AWARENESS_FORCE_THERMAL=<nominal|fair|serious|critical> pins the
+    // Debug/test hook: CO_AWAKE_FORCE_THERMAL=<nominal|fair|serious|critical> pins the
     // level, so the throttled row is testable without cooking a real machine — the reason it would
-    // otherwise ship unverified. Mirrors CO_AWARENESS_FORCE_BATTERY. Unset or unparseable =
+    // otherwise ship unverified. Mirrors CO_AWAKE_FORCE_BATTERY. Unset or unparseable =
     // no override, real read.
     private static let forced: KernelThermalPressure? = {
         guard let raw = ProcessInfo.processInfo.environment["CO_AWAKE_FORCE_THERMAL"],
@@ -3148,11 +3037,11 @@ private final class BatteryLoadMonitor {
 
     private struct Reading { let charge: Double; let currentMilliamps: Double; let onBattery: Bool }
 
-    // Debug/test hook: CO_AWARENESS_FORCE_BATTERY=<pct>[:battery|:ac] pins the power-source read
+    // Debug/test hook: CO_AWAKE_FORCE_BATTERY=<pct>[:battery|:ac] pins the power-source read
     // so the low-battery and critical-floor paths are testable without draining a real battery — the
     // reason they went unverified long enough for arming below 20% to stay a silent no-op. Power state
     // defaults to `battery` (the interesting case); `:ac` exercises "threshold irrelevant". Unset or
-    // unparseable = no override, real IOKit read. Mirrors CO_AWARENESS_FORCE_UNAVAILABLE.
+    // unparseable = no override, real IOKit read. Mirrors CO_AWAKE_FORCE_UNAVAILABLE.
     //
     // It lives HERE, on the reader, rather than on the one caller that first needed it: two places in
     // this app read IOPS — Keep Awake's suspension policy and this monitor's charge readout — and a
@@ -3940,7 +3829,7 @@ private final class TelemetryCore {
         return snap
     }
 
-    // Debug/test hook: CO_AWARENESS_FORCE_UNAVAILABLE=gpu,network,disk marks those sources
+    // Debug/test hook: CO_AWAKE_FORCE_UNAVAILABLE=gpu,network,disk marks those sources
     // unavailable regardless of hardware, so QA can verify the disabled menu item, the launch-time
     // fallback-to-cpu, and the absent snapshot key. Empty/unset = no override. Mirrors the EXIT_AFTER
     // hook convention.
@@ -4584,7 +4473,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var activeLoadSource: LoadSource
     // Polling mode: when true, every available reader is sampled each tick even when the menu is closed;
     // when false, inactive readers are only sampled while the menu is open (preserving the self-throttle ethos).
-    // Configured via --show-all-sources / CO_AWARENESS_SHOW_ALL.
+    // Configured via --show-all-sources / CO_AWAKE_SHOW_ALL.
     private var showAllSources: Bool
     // Last memory-pressure level seen from the dispatch source. Cached because there is no
     // synchronous getter for memory pressure; it is event-only, read by memoryPressureText().
@@ -4809,10 +4698,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Before anything reads or writes persisted state: the one-time silent move out of the
-        // pre-rename directory (R26). GUI-only by construction — the headless paths never get
-        // here, and `status` must stay read-only (§ 8.3).
-        StateStore.migrateLegacyDirectoryIfNeeded()
 
         NSApp.setActivationPolicy(.accessory)
 
@@ -5069,7 +4954,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             startUpdateProbe(userInitiated: false)
         }
 
-        // Debug/test hook (CO_AWARENESS_EXIT_AFTER): self-terminate so smoke tests exit 0
+        // Debug/test hook (CO_AWAKE_EXIT_AFTER): self-terminate so smoke tests exit 0
         // on their own rather than relying on an external kill against the blocking run loop.
         if let seconds = config.exitAfterSeconds {
             fputs("CO_AWAKE_EXIT_AFTER=\(seconds): terminating after \(seconds)s.\n", stderr)
@@ -5928,8 +5813,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
         // Refresh the single status item on the same cadence (2s tick + menuWillOpen).
         updateDisplaySlot()
-        logSlotGeometry()   // no-op unless CO_AWARENESS_LOG_SLOTS=1
-        logThermalIfRequested()   // no-op unless CO_AWARENESS_LOG_THERMAL=1
+        logSlotGeometry()   // no-op unless CO_AWAKE_LOG_SLOTS=1
+        logThermalIfRequested()   // no-op unless CO_AWAKE_LOG_THERMAL=1
     }
 
     // The root readout for a source: one primary figure per row, colon-formatted via MenuTitle.line.
@@ -6444,7 +6329,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if let childPID = sleepPreventer.childPID { ignored.insert(childPID) }
         assertionMonitor.sample(ignoringPIDs: ignored)
         guard logAssertions else { return }
-        // Same contract as CO_AWARENESS_LOG_SLOTS: prints the FILTERED list (the latest sample) on EVERY
+        // Same contract as CO_AWAKE_LOG_SLOTS: prints the FILTERED list (the latest sample) on EVERY
         // sample — the tick, menuWillOpen and each updateSleepPrevention(), so not one line per tick — and a
         // shell with no TCC grant can assert the filter and the clear-on-release timing — which neither
         // menu-dump.applescript (Accessibility) nor screencapture (Screen Recording) can reach.
@@ -6458,10 +6343,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
               + (rows.isEmpty ? "" : " " + rows) + "\n", stderr)
     }
 
-    // Debug/test hook: CO_AWARENESS_LOG_ASSERTIONS=1. Mirrors the LOG_SLOTS hook convention.
+    // Debug/test hook: CO_AWAKE_LOG_ASSERTIONS=1. Mirrors the LOG_SLOTS hook convention.
     private let logAssertions = ProcessInfo.processInfo.environment["CO_AWAKE_LOG_ASSERTIONS"] == "1"
 
-    // Debug/test hook: CO_AWARENESS_LOG_AWAKE=1, sibling to LOG_ASSERTIONS and LOG_SLOTS and there
+    // Debug/test hook: CO_AWAKE_LOG_AWAKE=1, sibling to LOG_ASSERTIONS and LOG_SLOTS and there
     // for the same reason — a shell with no TCC grant can't read a menu, so the DERIVED state has to be
     // assertable from stderr or it goes verified by eyeball only. Prints the row text verbatim as well as
     // the flags, so qa.sh §3e can assert the rendering (attribution, "may still sleep", the countdown
@@ -6491,7 +6376,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
               + " bar=\(bar) tint=\(tint) row=\"\(hold.rowText)\"\n", stderr)
     }
 
-    // Debug/test hook: CO_AWARENESS_LOG_ANIMATION=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
+    // Debug/test hook: CO_AWAKE_LOG_ANIMATION=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
     // LOG_AWAKE and there for the same no-TCC-grant reason: whether the icon is animating is otherwise
     // only visible to a screenshot (Screen Recording) or an eyeball. Prints the DERIVED gate plus the
     // raw frame cursor, so a test asserts both the decision and its effect (frame stops moving).
@@ -6515,7 +6400,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
               + String(format: "animW=%.1f\n", animW), stderr)
     }
 
-    // Debug/test hook: CO_AWARENESS_LOG_THERMAL=1, sibling to LOG_SLOTS/LOG_ANIMATION and there
+    // Debug/test hook: CO_AWAKE_LOG_THERMAL=1, sibling to LOG_SLOTS/LOG_ANIMATION and there
     // for the same no-TCC-grant reason: a shell cannot read an NSMenu, so the annotated usage row is
     // otherwise unassertable. Prints the kernel level, the derived gate, and the row the gate produced,
     // so a test asserts the decision and its rendered effect together.
@@ -6539,7 +6424,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
               + "source=\(activeLoadSource.key) row=\"\(activeRowTitle)\" app=\"\(appRow)\"\n", stderr)
     }
 
-    // Debug/test hook: CO_AWARENESS_LOG_BATTERY_DIAGNOSTICS=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
+    // Debug/test hook: CO_AWAKE_LOG_BATTERY_DIAGNOSTICS=1, sibling to LOG_SLOTS/LOG_ASSERTIONS/
     // LOG_AWAKE and there for the same reason — a shell with no TCC grant can't read an NSMenu, so
     // static battery diagnostics derived on menu open must be assertable from stderr.
     //
@@ -6565,7 +6450,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
     }
 
-    // Debug/test hook: CO_AWARENESS_LOG_SLOTS=1 prints every status item's frame in SCREEN
+    // Debug/test hook: CO_AWAKE_LOG_SLOTS=1 prints every status item's frame in SCREEN
     // coordinates on each 2s tick. Mirrors the EXIT_AFTER hook convention, and exists because the two
     // properties it measures are otherwise unverifiable outside a human's eyes:
     //
@@ -7369,7 +7254,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 ),
                 settings: PersistedState.Settings(
                     displayMode: displayMode.rawValue,
-                    labelMode: nil,
                     batteryThreshold: keepAwakeBatteryThreshold,
                     loadSource: activeLoadSource.key,
                     preset: activePreset?.key ?? activeGifPath
@@ -7385,15 +7269,15 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         systemReduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
-    // Launch-time display mode: an explicit --display / CO_AWARENESS_DISPLAY wins, otherwise the mode
-    // saved by the previous run is restored (with backward compatibility for saved labelMode).
+    // Launch-time display mode: an explicit --display / CO_AWAKE_DISPLAY wins, otherwise the mode
+    // saved by the previous run is restored.
     private func applyLaunchDisplayState() {
         if let mode = config.displayMode {
             displayMode = mode
             return
         }
         let saved = StateStore.load()?.settings
-        if let mode = DisplayMode.fromSavedState(display: saved?.displayMode, legacyLabel: saved?.labelMode) {
+        if let mode = saved?.displayMode.flatMap(DisplayMode.parse) {
             displayMode = mode
         }
     }
@@ -7488,7 +7372,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Launch-time battery release threshold, in precedence order: an explicit --battery-threshold /
-    // CO_AWARENESS_BATTERY_THRESHOLD wins, otherwise the value saved by the previous run is
+    // CO_AWAKE_BATTERY_THRESHOLD wins, otherwise the value saved by the previous run is
     // restored, otherwise the property keeps Tuning.batteryLowThresholdDefault. Same shape as the
     // label, with one asymmetry worth naming: `off` here is a *value* (0), not a mode, so a flag can
     // only override a saved setting — it can never mean "absent" the way an empty env value does.

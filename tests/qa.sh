@@ -72,7 +72,7 @@ total_fail=0
 
 host_app_support="$HOME/Library/Application Support"
 record_host_state() {
-  for d in co-awake co-awareness menubar-load-runner; do
+  for d in co-awake; do
     if [ -d "$host_app_support/$d" ]; then
       echo -n "$d:dir "
       [ -f "$host_app_support/$d/state.json" ] && stat -f "%m %z" "$host_app_support/$d/state.json" || echo "no-state"
