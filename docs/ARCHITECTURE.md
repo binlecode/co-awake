@@ -6,43 +6,12 @@
 
 ---
 
-## 0. Document Routing & ADLC Taxonomy (Canonical Ground Truth)
+## 0. Document Routing
 
-All repository documentation lives in `docs/`. The repository root holds only `README.md` (entry point: what it is, install, and routing to `docs/RUNBOOK-user-manual.md` for usage and here for design), `CLAUDE.md` / `AGENTS.md` (agent instructions) and `ADLC.md` (the development lifecycle: decision rights, review, gates, release and delivery).
-
-**This document (`docs/ARCHITECTURE.md`) is the canonical routing umbrella and as-built architectural ground truth.** Detailed subsystem designs and invariants reside here rather than in `CLAUDE.md`.
-
-```
-   docs/
-   +-- ARCHITECTURE.md          <-- You are here: system topology, subsystem specs (§1–§13),
-   |                              telemetry algorithms, invariants, parameter reference, release hygiene.
-   +-- RUNBOOK-user-manual.md     How people and agents use it: scenarios, menu map, reading
-   |                              `snapshot` (absent key = unknown), CLI cheat sheet, FAQ.
-   +-- ROADMAP.md                 The standing product tracker: candidate backlog (R<n>).
-   +-- RESEARCH-<topic>.md        External peer surveys and ecosystem research (e.g. peer-survey.md);
-   |                              facts-only, dated evidence outside the ADLC landing chain.
-   +-- PLAN-<topic>.md            Active feature / issue design and implementation plans;
-   |                              distilled into ARCHITECTURE.md upon landing, then `git rm` deleted.
-   +-- HANDOFF-<topic>.md         Context for another thread's in-progress work (lifecycle: ADLC.md §2).
-   +-- media/                     Public landing page (media/cover.html) and visual assets.
-   +-- .agents/skills/<name>/    Agent-executable operational workflows (build-visuals, etc.; symlinked from .claude/skills).
-```
-
-### Document Taxonomy & Lifecycle Table
-
-| Document Type | Naming Convention | Lifecycle & Purpose |
-|---|---|---|
-| **Roadmap** | `docs/ROADMAP.md` | Single standing tracker for open candidate backlog (`R<n>`). Never deleted. |
-| **Plan / Proposal** | `docs/PLAN-<topic>.md` | Active feature design, options, and verification checklist. **Absorbed into `docs/ARCHITECTURE.md` upon landing, then immediately deleted (`git rm`)**. |
-| **As-Built Architecture** | `docs/ARCHITECTURE.md` | Canonical description of what the code actually is, system boundaries, architectural decisions, and declined proposals with rationale. Updated only after code lands and stabilizes. |
-| **User Manual** | `docs/RUNBOOK-user-manual.md` | Lives with the system. Task-oriented usage for people (menu bar) and agents (`snapshot`, `status`): scenarios, interpretation of readings, CLI cheat sheet, FAQ. Explains *when and how to use* what this document specifies; mechanism and rationale stay here, and the flag reference stays in `awake --help`. |
-| **Thread Handoff** | `docs/HANDOFF-<topic>.md` | Transient. Placement and deletion: `ADLC.md` §2; content: `~/.agents/docs/ARCH-doc-taxonomy.md` §3.4. |
-| **External Research** | `docs/RESEARCH-<topic>.md` | Public surveys and external benchmarks. Does not enter the ADLC landing cycle; retained as dated evidence. |
-
-- **Strict Document Kinds:** No invented prefixes (`REPORT-`, `DESIGN-`, `TODO-`, `LESSONS`, `RUNBOOK-`, `JOURNAL`).
-- **One Fact, One Place:** Do not duplicate subsystem contracts across README, help text, and docs. State facts once and cross-reference.
-- **Pure ASCII Diagrams:** All system diagrams must use standard ASCII characters (`+ - | = v ^ < >`), avoiding box-drawing characters.
-- **Editing Rule:** Always use the dedicated Edit tool rather than `sed` to avoid mangling formatting.
+This file is the as-built design: what the code is, why, and the reopen condition for each declined
+proposal. Doc kinds and their lifecycle follow `~/.agents/docs/ARCH-doc-taxonomy.md`: usage is
+`docs/RUNBOOK-user-manual.md`, open work `docs/ROADMAP.md`, the lifecycle `ADLC.md`, history
+`CHANGELOG.md`.
 
 ---
 
@@ -292,29 +261,6 @@ the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The wh
 
 `SMCClient` is a thread-safe singleton communicating with `AppleSMCKeysEndpoint` using the standard 80-byte `SMCKeyData` protocol structure.
 
-```
-                          +---------------------------+
-                          |   SMCClient.ensureOpen()  |
-                          | IOServiceOpen("AppleSMC")  |
-                          +-------------+-------------+
-                                        |
-                                        v
-                          +---------------------------+
-                          | Discover Key Count (#KEY) |
-                          +-------------+-------------+
-                                        |
-                                        v
-                          +---------------------------+
-                          | Binary Search Key Table   |
-                          |   for Target Prefix (Tp*) |
-                          +-------------+-------------+
-                                        | ~115 calls (20ms) vs 3385 full scan (600ms)
-                                        v
-                          +---------------------------+
-                          | Filter & Read Sensor Data |
-                          | (Command 8 / readBytes)   |
-                          +---------------------------+
-```
 
 - **Binary Search Key Table Discovery:** Instead of sequential table scans (~600ms) or guesswork, `SMCClient.floatKeys(withPrefix:)` uses binary search across the ascending SMC key table (~20ms), discovering dynamic fan (`F{n}Ac`) and temperature (`Tp**` / `Te**`) keys across Intel and Apple Silicon chips.
 - **Die Temperature Mapping:** Reads hottest live cluster/core sensors (even-indexed `Tpx*` / `Tex*` live cluster maxima on M4+, excluding odd-indexed peak-hold registers `Tpx1/3/5/9/B/D` and `Tex1/3`; falling back to `Tp*a` / `Te*a` per-core sensors on M1–M3 and excluding synthetic `*x`/`*z`/`*b` offset keys). Mapped linearly across $0^\circ\text{C} \dots 100^\circ\text{C}$ (`Tuning.temperatureCeilingCelsius`):
@@ -526,27 +472,8 @@ The telemetry engine strictly measures whole-system unprivileged physical capaci
 
 The engine reduces its own footprint under thermal or battery strain.
 
-```
-                                  +--------------------------+
-                                  |   Environmental Event    |
-                                  +------------+-------------+
-                                               |
-              +--------------------------------+--------------------------------+
-              |                                |                                |
-              v                                v                                v
-   [Occlusion State Change]       [Thermal / Power / Memory]         [Reduce Motion Change]
- (NSWindow Occlusion Notif.)    (ProcessInfo / DispatchSource)      (NSWorkspace Notif.)
-              |                                |                                |
-              v                                v                                v
-    Is Fully Occluded?              Is Under Power Pressure?             Is Reduce Motion Active?
-     * Notch Coverage               * Low Power Mode                     * System Reduce Motion
-     * Inactive Space               * Thermal Serious/Critical           * Display Setting
-     * Display Sleep                * Memory Warning/Critical                   |
-              |                                |                                |
-              v                                v                                v
-    Halt Game Loop (0% CPU)         Cap Speed Multiplier             syncGameLoopRunning():
-    Resume when visible             at Preset Midpoint (0.5×)        Hold frame, handoff to label
-```
+Occlusion stops the game loop, power or thermal pressure caps the speed, and Reduce Motion freezes the frame (§ 5.1–5.3).
+
 
 ### 5.1 Occlusion Pausing (0% CPU)
 
@@ -678,19 +605,17 @@ plain click and the slot carries `handleStatusItemClick(_:)` the rest of the tim
   therefore appears on release rather than on press. This is the price of reading the modifier at all,
   and it is the same trade every status-bar app that supports modifier clicks makes.
 
-### 6.4 Negative Space & Boundary Contracts
+### 6.4 Declined Proposals
 
-| Design / Feature | Decision | Why Not (Physical / Kernel / WindowServer Reality) | Protected Invariant | Re-Proposal Condition |
-|---|---|---|---|---|
-| **Dual-Slot Menu Bar Item (`labelItemLeft`/`Right`)** | DECLINED | WindowServer owns status-item screen placement and offers no relative group-pinning API. On saturated/notched menu bars, macOS scatters adjacent items, interleaving foreign menu items between icon and label. Furthermore, an idle length-0 item still consumes ~16 pt of system margin. | Zero scatter; zero lateral jitter; single-item minimal status bar footprint. | macOS provides an official, non-deprecated API to atomically pin and group multiple status items together. |
-| **Custom Text Labels (`--label <text>`)** | DECLINED | Arbitrary user string labels introduce non-telemetry visual noise into a dedicated load-monitoring utility, requiring modal prompt dialogs, character length clamps, and complex string sanitization. | Zero non-telemetry noise; single-purpose load visualization. | An explicit multi-instance identification use case that cannot be addressed via preset choice or standard OS notifications. |
-| **Left / Right Slot Position Selection** | DECLINED | Position selection was an artifact of the dual-slot model. With a single unified status item, there is no neighbor to order against. | Interface minimalism; zero redundant configuration knobs. | Multi-slot architecture is reintroduced under a verified grouping API. |
-| **A separate "which source drives it" submenu beside read-only readout rows** | DECLINED — the readout row *is* the selector (§ 6.5) | The same nine-source list shown twice is two entry points for one decision. The accepted cost is a misclick: a click on a different row runs `setLoadSource`, which clears `loadHistory` (sources differ in unit — %, GB/s, RPM, °C — so a normalized history cannot be spliced across them), resets the sample baseline, re-derives speed and persists the new source. Clicking back does not restore the cleared trace, and the change can be invisible (similar load, frozen display). Bounded because the trace holds `labelChartBarCount` (12) samples at 2 s — about 24 s, rebuilt by itself — and a click on the already-selected row is a no-op (`selectLoadSource` and `setLoadSource` both guard `source != activeLoadSource`). | One action, one entry point. | The trace window grows to minutes, or any non-rebuildable accumulator (a long-window mean) is added, so a misclick stops costing "about 24 s". |
-| **Sorting or hiding readout rows by live value** | DECLINED | While the menu is open, `refreshSourceListState()` rewrites titles every `loadSampleInterval` (2 s). A reorder in the same write swaps the `NSMenuItem` under the pointer for a different source; with clickable rows that is a wrong driver selection plus the history clear above. | Click targets do not move while the menu is open. | AppKit offers a native "freeze order while tracking, reorder on next open" mechanism, measured at zero displacement during tracking. |
-| **Keep Awake first row as an `NSSwitch` custom view** | DECLINED | An `NSMenuItem` with a `view` leaves standard target/action dispatch and menu keyboard navigation (arrows + Return), does not close the menu on click, and needs a hand-written AX role — a second interaction model inside one menu. | Standard `NSMenuItem`s only; keyboard and VoiceOver take AppKit's default path. | macOS ships a native, non-custom-view toggle menu item API. |
-| **Hiding `Runner Preset ▸` outside GIF mode** | DECLINED | `selectPreset` switches a non-GIF display back to `.gif`, so choosing a preset shows its effect at once. Hiding it costs two menu round trips (Display Mode → Runner GIF, menu closes, reopen → Runner Preset). | A preset is always discoverable and takes effect in one click. | A preset must stop implying the display mode (e.g. presets start styling the trace). |
-| **Disabling the busy update row with `isEnabled = false`** | DECLINED — the row gets `action = nil` instead (§ 9.2) | `infoMenu` and its submenus keep `autoenablesItems`, so AppKit recomputes enabled state from target/action every time a menu is shown or tracked and overwrites a hand-set `isEnabled`. An action-less item is the one state automatic validation always reports as disabled, independent of timing. A global `validateMenuItem(_:)` would do it too, but it is the validation point for every self-targeted item in the menu — blast radius of the whole menu for one row. | Busy states cannot be clicked into; no app-wide validation hook. | The menu turns off `autoenablesItems`, or a second row needs phase-dependent enablement. |
-| **Configurable refresh interval (`--sample-interval`, or 4s default)** | DECLINED | Steady-state background sampling reads ONLY the active driver for ~0.3 ms per tick. At 2.0 s, duty cycle is ~0.015% CPU; at 4.0 s, duty cycle is ~0.0075% CPU — the saving is ~0.008% of one core, which is invisible to battery life and sleep timers. In exchange, 4.0 s doubles tempo lag (up to 4 s delay before sprinting or idling), stretches the 12-bar trace history from 24 s to 48 s, and makes open-menu reads feel frozen. Real battery reduction is achieved by switching to `.trace` or `.value` mode, which stops the 60 Hz CADisplayLink game loop completely (0% rendering CPU). | Predictable 2s tempo agility without configuration sprawl; 0% CPU achieved through display mode or occlusion, not sluggish sampling. | A measured workload demonstrates that the 0.015% background sampling duty cycle causes measurable battery regression or sleep-wake wake-lock regressions on an idle display. |
+- **Dual-Slot Menu Bar Item (`labelItemLeft`/`Right`)** — declined. WindowServer owns status-item screen placement and offers no relative group-pinning API. Reopen when: macOS provides an official, non-deprecated API to atomically pin and group multiple status items together.
+- **Custom Text Labels (`--label <text>`)** — declined. Arbitrary user string labels introduce non-telemetry visual noise into a dedicated load-monitoring utility, requiring modal prompt dialogs, character length clamps, and complex string sanitization. Reopen when: An explicit multi-instance identification use case that cannot be addressed via preset choice or standard OS notifications.
+- **Left / Right Slot Position Selection** — declined. Position selection was an artifact of the dual-slot model. Reopen when: Multi-slot architecture is reintroduced under a verified grouping API.
+- **A separate "which source drives it" submenu beside read-only readout rows** — declined; the readout row *is* the selector (§ 6.5). The same nine-source list shown twice is two entry points for one decision. Reopen when: The trace window grows to minutes, or any non-rebuildable accumulator (a long-window mean) is added, so a misclick stops costing "about 24 s".
+- **Sorting or hiding readout rows by live value** — declined. Titles rewrite every 2 s while the menu is open, so a reorder would swap the row under the pointer and select the wrong source. Reopen when: AppKit offers a native "freeze order while tracking, reorder on next open" mechanism, measured at zero displacement during tracking.
+- **Keep Awake first row as an `NSSwitch` custom view** — declined. An `NSMenuItem` with a `view` leaves standard target/action dispatch and menu keyboard navigation (arrows + Return), does not close the menu on click, and needs a hand-written AX role — a second interaction model inside one menu. Reopen when: macOS ships a native, non-custom-view toggle menu item API.
+- **Hiding `Runner Preset ▸` outside GIF mode** — declined. `selectPreset` switches a non-GIF display back to `.gif`, so choosing a preset shows its effect at once. Reopen when: A preset must stop implying the display mode (e.g. presets start styling the trace).
+- **Disabling the busy update row with `isEnabled = false`** — declined; the row gets `action = nil` instead (§ 9.2). `infoMenu` and its submenus keep `autoenablesItems`, so AppKit recomputes enabled state from target/action every time a menu is shown or tracked and overwrites a hand-set `isEnabled`. Reopen when: The menu turns off `autoenablesItems`, or a second row needs phase-dependent enablement.
+- **Configurable refresh interval (`--sample-interval`, or 4s default)** — declined. Sampling only the active reader costs ~0.015% CPU at 2 s; 4 s would save ~0.008% of a core while doubling tempo lag. Reopen when: A measured workload demonstrates that the 0.015% background sampling duty cycle causes measurable battery regression or sleep-wake wake-lock regressions on an idle display.
 
 ### 6.5 Dropdown Menu Layering
 
@@ -760,73 +685,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 
 ## 7. Integrated Sleep Prevention (`SleepPreventer`) & Assertion Monitor
 
-Sleep inhibition integrates directly into the visualizer while observing system-wide power management.
-
-```
-                                  +--------------------------+
-                                  |   Arm Sleep Prevention   |
-                                  +------------+-------------+
-                                               |
-                        +----------------------+----------------------+
-                        |                                             |
-            [Timed / Indefinite Window]                    [Process-Bound Window]
-         --keep-awake / Menu duration selection         --keep-awake-pid / Menu process prompt
-                        |                                             |
-                        v                                             v
-            +-----------------------+                     +-----------------------+
-            | StateStore Persists:  |                     | Ephemeral Target PID  |
-            | deadline in state.json|                     | (Never saved across   |
-            | (resumed on restart)  |                     |  reboots or login)    |
-            +-----------+-----------+                     +-----------+-----------+
-                        |                                             |
-                        +----------------------+----------------------+
-                                               |
-                                               v
-                                  +--------------------------+
-                                  | Evaluate Safety Release  |
-                                  | (Battery & Power Check)  |
-                                  +------------+-------------+
-                                               |
-                        +----------------------+----------------------+
-                        |                                             |
-             [Hardware Critical Floor]                      [Low Battery Threshold]
-             Battery <= 5%                                  Battery <= threshold (default 20%)
-             (Hard floor, non-overridable)                  without active user override
-                        |                                             |
-                        +----------------------+----------------------+
-                                               |
-                                               v
-                                  +--------------------------+
-                                  | Keep Awake Suspended     |
-                                  | - caffeinate terminated  |
-                                  | - User intent preserved  |
-                                  | - Auto-resumes on AC/chr |
-                                  +--------------------------+
-                                               |
-                                       (Safe Operating State)
-                                               |
-                                               v
-                                  +--------------------------+
-                                  | Spawn Child Process:     |
-                                  | caffeinate -di -w <pid>  |
-                                  | [-t <window_seconds>]    |
-                                  +------------+-------------+
-                                               |
-                        +----------------------+----------------------+
-                        |                                             |
-             [Clock Expiry / Disarm]                       [Target Process Exits]
-             Timer countdown reaches zero                  DispatchSourceProcess (.exit)
-             or Stop row / Option-click                    or 2s fallback kill(target, 0)
-                        |                                             |
-                        +----------------------+----------------------+
-                                               |
-                                               v
-                                  +--------------------------+
-                                  | Release Hold & Teardown  |
-                                  | Child process terminated |
-                                  | Intent cleared / off     |
-                                  +--------------------------+
-```
+Arming spawns a `caffeinate` child bound to this process; the battery/thermal policy suspends it without dropping intent, and a clock expiry, Off, or the bound process exiting ends both (§ 7.1–7.4).
 
 ### 7.1 Child Process Binding & Intent Separation
 
@@ -1020,13 +879,11 @@ so after an earlier success those flags can still read true.
 State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 ```json
-// `deadline` is a Swift `Date` under JSONEncoder's default strategy: seconds since the
-// 2001 reference date, NOT the Unix epoch.
 {
   "version": 1,
   "keepAwake": {
     "enabled": true,
-    "deadline": 780000000.0
+    "deadline": "2026-12-15T22:30:00Z"
   },
   "settings": {
     "batteryThreshold": 0.20,
@@ -1063,43 +920,6 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 +---------------------------------------------------------------+-------------------------------+
 ```
 
-```
-                     +---------------------------------------+
-                     |         $ co-awake status         |
-                     +-------------------+-------------------+
-                                         |
-                                         v
-                     +---------------------------------------+
-                     | ProcessProbe.newestMatch(execName)    |
-                     | Mach / KERN_PROC_UID, uid == getuid() |
-                     +-------------------+-------------------+
-                                         |
-                        +----------------+----------------+
-                        |                                 |
-                   No match found                    Instance found (PID)
-                        |                                 |
-                        v                                 v
-          +----------------------------+    +----------------------------+
-          | StateStore.load() SKIPPED  |    | StateStore.load()          |
-          | (avoid stale intent drift) |    | Read-only state.json       |
-          +-------------+--------------+    +-------------+--------------+
-                        |                                 |
-                        v                                 v
-          +----------------------------+    +----------------------------+
-          | Emit JSON:                 |    | Check keepAwake.enabled:   |
-          | {"running":false}          |    | - If true: active: true    |
-          |                            |    |   + remaining_s if window  |
-          | Exit 0                     |    | - If false: omit key       |
-          +----------------------------+    +-------------+--------------+
-                                                          |
-                                                          v
-                                            +----------------------------+
-                                            | Emit JSON:                 |
-                                            | {"running":true,"pid":N,   |
-                                            |  "keep_awake":{...}}       |
-                                            | Exit 0                     |
-                                            +----------------------------+
-```
 
 **Sources.** `StatusReport` reads two things and writes neither: the process table, through `ProcessProbe.newestMatch`, and the state file, through `StateStore.load()`. The probe's needle is the running binary's **own executable name** rather than a hardcoded literal. The question is whether a second copy of *this* binary is up, which is also what makes a test build answer for the instances a test started instead of for the one installed on the machine. `newestMatch` already scopes to the calling uid — the same boundary as the launcher's singleton guard (§ 2) — and skips the caller's own pid.
 
@@ -1131,35 +951,6 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 `start` — the default verb — leaves exactly one resident instance carrying the requested settings, whether or not one was already up. With nobody resident it launches; with an instance resident it forwards the settings to that instance and exits. A caller never has to ask `status` first and choose a verb from the answer, and a person who re-runs the command they launched with changes the running app instead of meeting "already running".
 
-```
-        $ co-awake --display value --keep-awake 2h
-                             |
-                             v
-        +------------------------------------------+
-        | launcher: pgrep finds an instance        |
-        | binary start, CO_AWAKE_FORWARD_ONLY=1|
-        +--------------------+---------------------+
-                             |
-                             v
-        +------------------------------------------+
-        | IntentForwarder                          |
-        | target = ProcessProbe.oldestMatch        |
-        | launch-only flag given?  -> exit 1       |
-        | validate every setting   -> exit 1       |
-        | spool intents/<ns>-<pid>.json (rename)   |
-        | kill -USR1 <target>                      |
-        | {"action":"forwarded","pid":N}, exit 0   |
-        +--------------------+---------------------+
-                             | SIGUSR1
-                             v
-        +------------------------------------------+
-        | resident CoAwakeApp                  |
-        | DispatchSource -> drainRuntimeIntents    |
-        | take each file (rename out), send order  |
-        | apply through the menu's own setters     |
-        | persistState()                           |
-        +------------------------------------------+
-```
 
 | Module / Boundary | Owns | Not its business |
 |---|---|---|
@@ -1371,38 +1162,6 @@ The first argument is a verb; omitted, or a flag, means `start`. Settings apply 
 | `CO_AWAKE_LOG_AWAKE` | `1` | unset | Observability: logs sleep inhibition decider states |
 | `CO_AWAKE_LOG_ANIMATION` | `1` | unset | Observability: logs animation loop tick deltas and freeze state |
 | `CO_AWAKE_LOG_THERMAL` | `1` | unset | Observability: logs thermal pressure level and display annotation |
-
----
-
-## 12. Capability Lineage (As-Shipped)
-
-How the current architecture was reached. Each stage is complete and in the binary today; this section
-exists so an implementer can see *why* a subsystem has the shape it has, without reading the release
-history. Forward-looking candidates live in `docs/ROADMAP.md`, never here.
-
-One line: a load *visualizer* that earns each new capability through unprivileged reads and
-self-restraint — it only ever reads the system, and the only thing it throttles is itself.
-
-| Stage | What landed | What it established |
-|---|---|---|
-| **v1.0** — the thesis | A GIF whose playback speed *is* the load readout: five unprivileged readers (CPU / memory / GPU / network / disk), btop-style adaptive scaling for unbounded rates, self-throttle under power/thermal/memory pressure | One source file, no bundle, no Xcode (§ 1, § 2). The read-only + self-throttle tenet everything since is measured against |
-| **v1.6** — distribution without a bundle | MIT license, one-line installer, git-checkout self-update | The standing decision every later one leans on — no `.app`, no notarization, so the update engine is git-native (§ 9.2) and the interface stays CLI-first |
-| **v1.8 → v1.13** — the first *action*: Keep Awake | From a checkbox spawning `caffeinate` to the intent/running split, timed windows, persistence across relaunches, and battery/thermal release | The visualizer learned to hold state responsibly: intent vs. running state (§ 7.1), the safety floor (§ 7.2), and single-writer persistence (§ 8.2) |
-| **v1.10 → v1.16** — the second slot | The live-value label as its own status item: reserved width, figure-space padding, the no-jitter guarantee | The dual-slot layout model and the jitter-free contract (§ 6, § 6.1, § 6.2); the dropdown becomes a live dashboard (§ 8) |
-| **v1.17 → v1.19** — from *our* hold to *the machine's* | Other sleep assertions, the machine-hold row, brightness-tracks-the-hold tint | Report the whole truth about sleep, not just this app's part of it (§ 7.3); the submenu's subject-grouped layout |
-| **v1.20** — the sensor tier | A shared `SMCClient` opened fan, then die temperature | The family of hardware readings the app can keep growing through without privileges (§ 4.3) |
-| **v1.21 → v1.22** — restart cost, and standing still | Build-before-restart in the update path; Freeze Animation honoring Reduce Motion | The compile moved out of the window where the app is gone (§ 9.2); a single stop/start decider total over occlusion + freeze (§ 5.1, § 5.3) |
-| **v1.23** — a hold that isn't a guess | Keep Awake bound to a process instead of a clock; the timed window counting down on the menu bar itself | A hold can take its end condition from the job rather than from a guessed duration (§ 7.4); the countdown became a glance, under the same occlusion gate the animation obeys (§ 6.2) |
-| **v1.24** — the gesture, and the battery's own history | Option-click on any slot toggles Keep Awake without the menu; the dropdown reports battery health, cycle count and capacity | The first action reachable without opening anything — routed *through* the submenu's own arm/disarm so the 5% floor and the override rule cannot drift from it (§ 6.3, § 7.6); the first reading the app does not poll at all, gated entirely on menu open (§ 4.6) |
-| **v1.25.0** — the kernel's throttle vs our throttle | Temperature row annotates `· Thermal Throttling` on `.serious`/`.critical` pressure | Clear separation between what the kernel does to the machine (display-only) and what this app does about it (self-throttling), enforced in wiring and display (§ 5.2) |
-| **v3.0.0** — headless contracts, silicon splits & the rename | `--once` JSON snapshot and `TelemetryCore`; DRAM bus bandwidth via `BandwidthLoadMonitor` + CPU P/E cluster & GPU pipeline splits; `--status` app query; renamed to `co-awake` — launcher, env prefix, state path | Telemetry core decoupled from GUI display concepts (§ 4.7); physical rate observation on memory controller bus histograms (§ 4.8); headless non-invasive process and hold inspection (§ 8.3); one name, one env prefix, one state path — no alias, no dual-prefix fallback (§ 8.2) |
-| **v2.1.0** — menu bar trace sparkline | `--label chart` / trace display mode | 12-bar mineral sparkline directly on the status bar slot (§ 6) |
-| **v2.2.0** — unified single slot display | `--display <gif\|trace\|value>` | Unified single status item geometry eliminating dual-slot jitter (§ 6) |
-| **v2.3.0** — canonical CLI substrate & ergonomic menu | Runtime intent forwarding (`set`) via POSIX signal + atomic `intent.json`; enriched `--once` snapshot with `power_source`, `memory_pressure`, topology and battery diagnostics; clean 4-tier menu architecture decoupling display modes from character presets and nesting battery safety floor | CLI leads as canonical substrate, GUI projects as ergonomic view; external agents control resident GUI instance without singleton deadlock (§ 8.4); telemetry snapshot parity with menu facts (§ 4.7); eliminated dashboard radio-button misclicks and internal debug leaks (§ 6) |
-| **v2.3.1** — GIF layout collapse hotfix | Disarm Keep Awake with countdown no longer collapses GIF view to zero width; decoupled GIF rasterization from status item width | Cleared legacy autoresizingMask on animationView, unifying internal layout ownership under updateDisplaySlot(); slotLength() strictly bounds frame rasterization (§ 6) |
-| **v2.3.2** — Keep Awake menu checkmark exclusivity | Strict mutual exclusion between "Off" and duration rows in Section 1 of Keep Awake submenu | Duration rows only marked when sleep prevention is active, eliminating contradictory double-checked Off + Until turned off state (§ 7) |
-| **v2.4.0** — one CLI grammar for agents and humans | Verb-first argv (`start` · `status` · `snapshot` · `presets` · `build`), `--preset` as a flag, idempotent `start` forwarding to a resident instance through a per-request spool, one binary-owned help with no preset list | An agent reaches the same outcome whether or not an instance is up, with one JSON reply to parse (§ 8.4); presets live only in the manifest (§ 9.1); argv that older builds emit on their own keeps working through a temporary launcher bridge (§ 2) |
-| **v2.4.1** — the bridge retired | The launcher no longer reads the argv older builds emit on their own; the one-time login-item rewrite is gone with it | One spelling per command end to end: every retired form is refused with its replacement, on the terminal, with no second path to keep alive (§ 2, § 11.2) |
 
 ---
 
