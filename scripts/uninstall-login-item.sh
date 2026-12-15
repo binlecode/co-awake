@@ -40,4 +40,4 @@ rm -f "$LOG" "/tmp/$LABEL.log" "/tmp/co-awake.log"
 
 echo "Removed login item: $LABEL"
 echo "  deregistered; plist + log deleted; nothing else was installed."
-echo "Note: an instance you launched manually is not affected — stop it with: pkill -f 'CoAwake'"
+echo "Note: an instance you launched manually is not affected — stop it with: kill \"\$(awake status | jq -r .pid)\""
