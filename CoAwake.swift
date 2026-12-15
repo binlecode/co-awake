@@ -298,8 +298,8 @@ private enum Restarter {
     // longer running starts it fresh. No `-k`: it would SIGTERM a still-running process (the same
     // signal as `bootout`, probed 2026-12-14) rather than wait for this clean shutdown, which kills
     // the caffeinate child. For a launcher run, the launcher itself — with
-    // arguments, which is why `.launchAgent` loses menu-chosen state a launcher run keeps: the plist's
-    // baked ProgramArguments are fixed and nothing here can inject into them.
+    // arguments. A `.launchAgent` relaunch replays the plist's bare `start`, so it gets back only what
+    // state.json restores; nothing here can inject into ProgramArguments.
     static func restartCommand(mode: Mode, appArguments: [String], uid: uid_t) -> [String]? {
         switch mode {
         case .launchAgent:
@@ -525,8 +525,8 @@ private enum Tuning {
     static let batteryThresholdMin: Double = 0.06
     static let batteryThresholdMax: Double = 1.0
 
-    // Clamp, never reject — every entry point (CLI, env, state file) funnels through this. A baked
-    // login-item arg or a hand-edited state file must not cost the user the whole app over one bad
+    // Clamp, never reject — every entry point (CLI, env, state file) funnels through this. An unattended
+    // launch arg or a hand-edited state file must not cost the user the whole app over one bad
     // number, the same rule KeepAwakeDuration.parse documents. Anything at or below zero collapses to
     // off (the caller decides whether that shape was even spellable; this is the last line, not the
     // parser), anything above is pulled into the valid band.
@@ -1083,7 +1083,7 @@ private enum KeepAwakeDuration: Equatable {
     // plausible readings of a bare number, and picking wrong is a 60× error in how long the Mac stays
     // awake; a warning the user can see beats a window they didn't ask for. Clamped to
     // Tuning.keepAwakeMaxHours, matching the custom-duration prompt (clamp, don't reject) — this value
-    // can be baked into a login item, where a hard failure would cost the user the whole app.
+    // can come from an unattended launch, where a hard failure would cost the user the whole app.
     static func parse(_ raw: String) -> KeepAwakeDuration? {
         let lowered = raw.lowercased().trimmingCharacters(in: .whitespaces)
         if ["on", "yes", "true", "indefinite"].contains(lowered) { return .indefinite }
@@ -1221,7 +1221,7 @@ private struct Config {
         // for free. Anything that survives is a whole percent.
         guard !text.isEmpty, text.allSatisfy({ $0.isASCII && $0.isNumber }), let percent = Double(text)
         else { return nil }
-        // Returned UNCLAMPED: the caller clamps (never rejects — this can be baked into a login item)
+        // Returned UNCLAMPED: the caller clamps (never rejects — this can come from an unattended launch)
         // and needs the requested value to say what the clamp did.
         return percent / Tuning.percentScale
     }
@@ -1364,8 +1364,8 @@ private struct Config {
         // than booting a GUI attached to the caller's shell.
         if env["CO_AWAKE_FORWARD_ONLY"] == "1" { return .residentGone }
 
-        // From here on: a launch. Every value degrades rather than fails — this request can be baked
-        // into a login item, and a bad value there must never cost the user the menu-bar app.
+        // From here on: a launch. Every value degrades rather than fails — this request can come
+        // from an unattended script, and a bad value there must never cost the user the menu-bar app.
         var displayMode: DisplayMode?
         if let raw = displayArg {
             if let parsed = DisplayMode.parse(raw) {
@@ -1388,7 +1388,7 @@ private struct Config {
         }
 
         // An unparseable value degrades to an explicit off with a warning, the way --load-source
-        // degrades to cpu: this can be baked into a LaunchAgent, and a bad value must never cost the
+        // degrades to cpu: this can come from an unattended script, and a bad value must never cost the
         // user their menu-bar app. It still counts as "the flag was given", so it also suppresses the
         // persisted-window restore — a user driving Keep Awake from the CLI stays in charge of it.
         var keepAwake: KeepAwakeLaunchOption?
@@ -1434,7 +1434,7 @@ private struct Config {
                 batteryThreshold = clamped
             } else {
                 // Unparseable degrades to the DEFAULT, not to absent and not to off: a garbage value
-                // baked into a LaunchAgent must never silently disable the release policy, and it still
+                // in an unattended script must never silently disable the release policy, and it still
                 // counts as "the flag was given" (like --keep-awake), so it also wins over the saved
                 // setting rather than half-applying.
                 fputs("Unrecognized --battery-threshold \"\(raw)\"; using the default \(Self.batteryThresholdDescription(Tuning.batteryLowThresholdDefault)). Expected a whole percent (e.g. 20 or 20%) or off — a decimal fraction like 0.20 is ambiguous and not accepted.\n", stderr)
@@ -1531,7 +1531,7 @@ private enum IntentForwarder {
     }
 
     // Strict where the launch path is forgiving. A launch degrades a bad value to a default because a
-    // value baked into a login item must never cost the user the app; a forward loses nothing by
+    // value in an unattended launch must never cost the user the app; a forward loses nothing by
     // refusing — the running instance stays exactly as it was — and there is no reply channel from the
     // instance, so this is the only point at which the caller can still be told.
     static func intent(
@@ -7005,8 +7005,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         case .off:
             return                          // explicit CLI off — ignore any saved window
         case .window(let duration):
-            // Not a user gesture: the flag can be baked into the login item, so it re-arms at every
-            // login with nobody there to weigh a low battery against the task.
+            // Not a user gesture: the flag can come from an unattended script, with nobody there to
+            // weigh a low battery against the task.
             armKeepAwake(with: duration, isUserGesture: false)   // engages, persists, spawns caffeinate
             return
         case .boundPID(let pid):
@@ -7099,22 +7099,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if isLoginItemEnabled() {
             runShellScript(repoDir.appendingPathComponent("scripts/uninstall-login-item.sh").path)
         } else {
-            let configArgs = Restarter.appArguments(
-                presetOrPath: activePreset?.key ?? activeGifPath,
-                loadSourceKey: activeLoadSource.key,
-                displayArgument: displayMode.rawValue,
-                batteryThresholdPercent: Int((keepAwakeBatteryThreshold * Tuning.percentScale).rounded()),
-                // Both keep-awake fields are withheld from a LOGIN ITEM, unlike the restart path: a pid
-                // means nothing at the next login (recycled, or simply gone), and a live binding is not
-                // an indefinite hold — baking it in as one would arm a stopping-condition-free window at
-                // every boot from a choice the user made about a single job.
-                keepAwakeIndefinite: sleepPreventer.isEnabled && keepAwakeDeadline == nil && keepAwakeBoundPID == nil,
-                keepAwakeBoundPID: nil
-            )
-            runShellScript(
-                repoDir.appendingPathComponent("scripts/install-login-item.sh").path,
-                arguments: configArgs
-            )
+            // No argv: the login item runs a bare `start`, and settings come from state.json.
+            runShellScript(repoDir.appendingPathComponent("scripts/install-login-item.sh").path)
         }
 
         refreshStartAtLoginState()
@@ -7123,10 +7109,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // A failed login-item script is said out loud, with its own stderr: the menu state alone would
     // read a failed install as "you just didn't click it". Read-then-wait is safe: the scripts write a
     // few lines, far under the pipe buffer.
-    private func runShellScript(_ path: String, arguments: [String] = []) {
+    private func runShellScript(_ path: String) {
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/bash")
-        proc.arguments = [path] + arguments
+        proc.arguments = [path]
         proc.standardOutput = FileHandle.nullDevice
         let errPipe = Pipe()
         proc.standardError = errPipe

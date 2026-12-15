@@ -609,7 +609,7 @@ one that costs the job.
   that failed outright. A zombie still answers `kill(pid, 0)` until it is reaped, so the fallback can
   only ever fire late, never early. The exit ends the **intent**, not just the child, exactly as an
   elapsed window does.
-- **Never resumed after a reboot, and never baked into a login item.** Pids are recycled, so a
+- **Never resumed after a reboot.** Pids are recycled, so a
   restored one could bind to an unrelated process or to nothing. This needs no rule of its own in the
   restore path: a binding saves as `enabled: true` with no `deadline`, which is already the one shape
   the restore refuses (§ 8.2). It *is* forwarded across an in-app restart, which does not reboot the
@@ -811,7 +811,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Environment | Flag over env, on both paths. Only settings that were given are forwarded, never defaults |
 | `forwarded` means sent | The signal is one-way. The one check only the instance can make — whether this Mac can read the requested source — happens after the reply; a refusal there is a stderr line in the instance's log, and the current source stays |
 
-**Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because its argv may be baked into a login item, and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
+**Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because a launch may be unattended (a script, a restart), and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
 
 **A spool, not one shared file.** Each forward writes its own file into `intents/` beside `state.json`, named by its send time in zero-padded nanoseconds (lexical order is send order), under a dot-name and then `rename(2)`'d in. One shared file would need a read-merge-write between concurrent forwarders, and a lock across processes is exactly what a daemon-free path lacks. The resident takes each file by renaming it out of the spool *before* reading it, since a read followed by a delete loses a file written between the two.
 
@@ -927,9 +927,7 @@ The first argument is a verb; omitted, or a flag, means `start`. The flag refere
 
 *No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
 
-*Retiring a spelling:* a login item's argv lives in two places, the plist on disk and the copy launchd loaded at `bootstrap`. `kickstart` (the self-update relaunch, § 9.2) replays the loaded copy, never the file, so a plist rewritten without a reload changes nothing until logout. A release that starts refusing a spelling therefore has one precondition: on every known install, `launchctl print gui/<uid>/com.binle.coawake` shows argv the new grammar accepts. The file and the running process prove nothing, because a hand-started instance can run new-form argv while launchd still holds the old. Login items move to a new grammar only through `scripts/install-login-item.sh`, which writes the plist via builtin `printf` only when content changes and always pairs the registration with `bootout` + `bootstrap`. The release before the refusal keeps reading the old form, because the new binary has to start from whatever launchd replays.
-
-*Declined: rewriting the login item on every self-update.* It cannot replace that bridge. The process running the update predates the new grammar, so it can only bake in its own spellings, and the new binary still has to parse the old argv to come up at all. It would also turn the login item's argv, which is chosen once at Start at Login, into whatever the menu last held, and the update would have to `bootout` its own job, so a detached helper would have to finish the restart. Reopen if a grammar change has to reach installs that cannot run the installer, or if the login item stops baking settings into argv.
+*Retiring a spelling:* the login item's argv is fixed at `CoAwake start` (`scripts/install-login-item.sh` takes no arguments; settings come from `state.json`), so a flag removal cannot break a login item.
 
 ### 11.3 Environment Variables & Test / Observability Hooks
 

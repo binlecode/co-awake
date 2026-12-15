@@ -1,6 +1,6 @@
 # PLAN — simplification and cleanup (v4.0.0)
 
-Status: **approved** by the Master, locked at `f0d899b`; amended 2026-12-13 by D13–D16 and 2026-12-15 by D17 below
+Status: **approved** by the Master, locked at `f0d899b`; amended 2026-12-13 by D13–D16 and 2026-12-15 by D17–D18 below
 (Master decisions in session). One-way doors: CLI flags, env vars, `state.json` schema, `snapshot`
 schema, cover page. Baseline `<base>` = `7ff68b1` (v3.3.3); implementation follows `ADLC.md`.
 
@@ -42,6 +42,7 @@ fewer approval round-trips. This is a MAJOR release: `v4.0.0`.
 | D14 | Remove `CO_AWAKE_UPDATE_CHECK`; reclassify `CO_AWAKE_BIN_NAME` as launcher→binary plumbing (like `CO_AWAKE_FORWARD_ONLY`), not Public API; keep `CO_AWAKE_LOG_FILE` and add one detached-launch case; assert presets `title` | Master, 2026-12-13. Public API without a test is either tested or dropped |
 | D15 | Remove `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS` | Master, 2026-12-13. `snapshot` exposes the same reading (`battery_health_pct`, `battery_cycles`), which becomes the test |
 | D16 | S3–S6 plus the `tests/qa.sh` contract pruning land as **one deletion change set with one review**; gate wall time measured before/after on this Mac | Master, 2026-12-13. Per-stage reviews mostly re-checked deletions |
+| D18 | Simplify install: `install.sh` has no tty prompt and no kickstart hint; `scripts/install-login-item.sh` takes no arguments (bare `CoAwake start`, settings from `state.json`) and has no backup/restore; in-app Start at Login passes no args; delete `tests/install-smoke.sh` (no gate runs it). Indefinite Keep Awake is no longer re-armed at login | Master, 2026-12-15. KISS; removes the argv-baking precondition for retiring flags |
 | D17 | Drop the manual menu walk and any post-upgrade menu check; delete `tests/menu-dump.applescript`; the menu itself is declared unverified | Master, 2026-12-15. Human menu checks were noise; scripted effects cover the behavior |
 
 ## 2. Stages
@@ -55,18 +56,9 @@ or rewritten; timing asserts report NOTE). `git merge --ff-only` to `main` only 
 
 ### S0 — Preconditions (no code)
 
-1. On every known install: `launchctl print gui/$(id -u)/com.binle.coawake` argv uses none of the
-   flags removed in D2/D5 or a retired spelling (`ARCHITECTURE.md` §11.2 "Retiring a spelling").
-   `scripts/install-login-item.sh` bakes every argument it is given after `start` into
-   `ProgramArguments`, so the loaded argv is the only proof. If any install carries a removed flag,
-   re-run `install-login-item.sh` without it **before** S8 ships. Since `main` `f17cce6`,
-   `install.sh --login` re-registers with default args, so it cannot re-bake a removed flag; but the
-   in-app updater relaunches with `launchctl kickstart`, which replays the argv launchd already
-   holds, so this check is the only guard against a login item failing at start on a removed flag.
-   Checked 2026-12-12 on the Master's Mac: loaded argv is `…/co-awake/CoAwake start`, no flags.
-   Drift: on 2026-12-13 ~21:55 ET and 2026-12-14 17:39 ET no `com.binle.coawake` job was
-   registered and no plist was on disk (cause not established). **Recheck before S8.** Other
-   installs, if any, are unchecked.
+1. Login-item argv carries no removed flag. Resolved by D18: the login item is a bare
+   `CoAwake start`. Rechecked 2026-12-15: no `com.binle.coawake` job registered and no plist on disk,
+   so there is no baked argv to check; the S8 `install.sh --login` registers the bare form.
 2. Baseline gate logs at `<base>`: `tests/qa.sh` full run → `tmp/qa-7ff68b1.log`.
 
 ### S1 — Process (first, so later test edits are ordinary review)
@@ -174,8 +166,7 @@ are the test oracle); single-file build.
 
 ## 5. Risks
 
-- **Removing flags breaks a login item that bakes them** → S0 check; the binary refuses unknown
-  flags at cold start, which would leave the menu bar empty.
+- **Removing flags breaks a login item that bakes them** → resolved by D18 (login item is a bare `start`).
 - **`snapshot` v2** breaks any external consumer pinned to `v: 1` or reading `ane_w`/`gpu_*_pct`;
   none found in `~/.agents`, other repos not searched.
 - **S1 broadens agent use of `--launcher`**: safe only once cleanup is PID-scoped; reviewer must
