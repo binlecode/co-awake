@@ -11,8 +11,7 @@ co-awake is a CLI-launched app; the surface that MAJOR / MINOR / PATCH bumps app
 
 - **Launcher CLI** — the commands `start` (the default), `status`, `snapshot`, `presets` and
   `build`; the flags `--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`,
-  `--battery-threshold`, `--speed-multiplier`, `--show-all-sources`, `--no-update-check`,
-  `--foreground`, `--extra`, `-h` / `--help`; the `--load-source` and `--display` keyword sets; and
+  `--battery-threshold`, `--no-update-check`, `--foreground`, `-h` / `--help`; the `--load-source` and `--display` keyword sets; and
   which flags are settings (applied live) versus launch-only.
 - **The `start` reply** — `{"action":"started"|"forwarded"|"unchanged","pid":N}` and its exit codes.
 - **The `snapshot` schema** — its `v` contract version, and the meaning of every key it emits.
@@ -21,13 +20,12 @@ co-awake is a CLI-launched app; the surface that MAJOR / MINOR / PATCH bumps app
 - **Environment variables** — `CO_AWAKE_PRESET`, `CO_AWAKE_LOAD_SOURCE`,
   `CO_AWAKE_DISPLAY`, `CO_AWAKE_KEEP_AWAKE`,
   `CO_AWAKE_KEEP_AWAKE_PID`,
-  `CO_AWAKE_BATTERY_THRESHOLD`, `CO_AWAKE_UPDATE_CHECK`,
-  `CO_AWAKE_LOG_FILE`, `CO_AWAKE_BIN_NAME`, and the debug/QA hooks
+  `CO_AWAKE_BATTERY_THRESHOLD`, `CO_AWAKE_LOG_FILE`, and the debug/QA hooks
   `CO_AWAKE_EXIT_AFTER`, `CO_AWAKE_FORCE_UNAVAILABLE`,
   `CO_AWAKE_FORCE_BATTERY`, `CO_AWAKE_STATE_FILE`,
   `CO_AWAKE_LOG_SLOTS`, `CO_AWAKE_LOG_ASSERTIONS`,
   `CO_AWAKE_LOG_AWAKE`, `CO_AWAKE_LOG_ANIMATION`,
-  `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS`, `CO_AWAKE_FORCE_THERMAL`, and
+  `CO_AWAKE_FORCE_THERMAL`, and
   `CO_AWAKE_LOG_THERMAL`.
 - **Built-in preset keywords** and the `gifs/presets.json` manifest schema.
 - **Observable behavior** — the status menu structure, the default preset, and the load-adaptive
@@ -37,6 +35,30 @@ Internal implementation details (Swift types, `Tuning` constants, file structure
 of the public API and may change in any release.
 
 ## [Unreleased]
+
+## [4.0.0] - 2026-12-15
+
+Simplification release: features, flags and compatibility bridges with little decision value are removed.
+
+### Removed
+- CLI flags `--speed-multiplier`, `--show-all-sources` and `--extra`. Auto speed is the only speed.
+- Environment variables `CO_AWAKE_UPDATE_CHECK`, `CO_AWAKE_SHOW_ALL` and `CO_AWAKE_LOG_BATTERY_DIAGNOSTICS` (`snapshot` `battery_health_pct` / `battery_cycles` carry that reading). `CO_AWAKE_BIN_NAME` is launcher-to-binary plumbing, no longer Public API.
+- Compatibility shims: retired spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`) and `CO_AWARENESS_*` names now get the generic unknown-command / unknown-flag error; saved `labelMode` is no longer decoded; the `menubar-load-runner` state-directory migration is gone.
+- The interpreted `swift` fallback: a failed build exits 1 and launches nothing.
+- Menu: Indicator Bar Tint (the track line on colored art is a fixed Dusty Teal; `state.json` drops `keepAwake.tint`) and both `Custom…` prompts (CLI windows and thresholds still work).
+- Telemetry: the ANE source (`--load-source ane`, `ane_w`) and the GPU Renderer/Tiler split (`gpu_rend_pct`, `gpu_tiler_pct`).
+- Login item arguments: `scripts/install-login-item.sh` takes none and refuses any; the login item runs a bare `CoAwake start` and restores settings from `state.json`. An indefinite Keep Awake is no longer re-armed at login (an unexpired timed window still resumes).
+- `install.sh` no longer prompts for start-at-login or prints a `kickstart` hint; `--login` alone registers the login item.
+- `tests/menu-dump.applescript` and `tests/install-smoke.sh`.
+
+### Changed
+- `snapshot` `v` is `2`.
+- A bad `--display` warns and degrades to `gif` at launch, like `CO_AWAKE_DISPLAY`; a forward stays strict (exit 1).
+- `start` forwards only to the oldest instance that started before the caller, so a booting instance never adopts a younger transient process; an unreadable own start time exits 1.
+- A failed login-item `bootstrap` removes the plist instead of leaving it to start the app at the next login.
+
+### Upgrade
+- A pre-4.0 login item whose plist baked a removed flag fails at start after an in-app update (`kickstart` replays the old argv). Re-run `install.sh --login`, or toggle Start at Login off and on.
 
 ## [3.3.3] - 2026-12-12
 
