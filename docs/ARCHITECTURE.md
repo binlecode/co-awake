@@ -927,7 +927,7 @@ The first argument is a verb; omitted, or a flag, means `start`. The flag refere
 
 *No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
 
-*Retiring a spelling:* the login item's argv is fixed at `CoAwake start` (`scripts/install-login-item.sh` takes no arguments; settings come from `state.json`), so a flag removal cannot break a login item.
+*Retiring a spelling:* the login item's argv is fixed at `CoAwake start` (`scripts/install-login-item.sh` takes no arguments; settings come from `state.json`), so a flag removal cannot break a login item registered by these scripts. An older plist keeps its baked argv, which `launchctl kickstart` replays on an in-app update, until `install.sh --login` or Start at Login re-registers it.
 
 ### 11.3 Environment Variables & Test / Observability Hooks
 

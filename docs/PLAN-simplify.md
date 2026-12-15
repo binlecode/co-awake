@@ -56,9 +56,11 @@ or rewritten; timing asserts report NOTE). `git merge --ff-only` to `main` only 
 
 ### S0 — Preconditions (no code)
 
-1. Login-item argv carries no removed flag. Resolved by D18: the login item is a bare
-   `CoAwake start`. Rechecked 2026-12-15: no `com.binle.coawake` job registered and no plist on disk,
-   so there is no baked argv to check; the S8 `install.sh --login` registers the bare form.
+1. Login-item argv carries no removed flag. Mitigated for new registrations by D18: the login item
+   is a bare `CoAwake start`. Rechecked 2026-12-15 on the Master's Mac: no `com.binle.coawake` job
+   registered and no plist on disk, so there is no baked argv to check; the S8 `install.sh --login`
+   registers the bare form. Other installs, if any, are unchecked: a pre-v4 plist replays its baked
+   argv on an in-app update until it is re-registered.
 2. Baseline gate logs at `<base>`: `tests/qa.sh` full run → `tmp/qa-7ff68b1.log`.
 
 ### S1 — Process (first, so later test edits are ordinary review)
@@ -166,7 +168,7 @@ are the test oracle); single-file build.
 
 ## 5. Risks
 
-- **Removing flags breaks a login item that bakes them** → resolved by D18 (login item is a bare `start`).
+- **Removing flags breaks a login item that bakes them** → mitigated for new registrations by D18 (login item is a bare `start`); a pre-v4 plist needs `install.sh --login` or Start at Login to re-register.
 - **`snapshot` v2** breaks any external consumer pinned to `v: 1` or reading `ane_w`/`gpu_*_pct`;
   none found in `~/.agents`, other repos not searched.
 - **S1 broadens agent use of `--launcher`**: safe only once cleanup is PID-scoped; reviewer must

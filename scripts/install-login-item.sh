@@ -59,6 +59,7 @@ launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 gone() { ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 && { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; }; }
 for _ in $(seq 1 100); do gone && break; sleep 0.1; done
 gone || { echo "error: $LABEL (pid ${old_pid:-none}) still up after bootout; nothing bootstrapped, re-run" >&2; exit 1; }
-launchctl bootstrap "$DOMAIN" "$PLIST"
+# A failed bootstrap must not leave a RunAtLoad plist behind that starts the app at the next login.
+launchctl bootstrap "$DOMAIN" "$PLIST" || { rm -f "$PLIST"; echo "error: launchctl bootstrap failed; plist removed" >&2; exit 1; }
 
 echo "Installed login item $LABEL: $BINARY start (log: $LOG)"

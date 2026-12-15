@@ -1074,8 +1074,8 @@
 <span class="p">awake</span> status
 <span class="c"># {"running":true,"pid":44213,"keep_awake":{"active":true,"remaining_s":1798}}</span>
 
-<span class="c"># start at login — per-user LaunchAgent, no root, no .app bundle</span>
-<span class="p">./scripts/install-login-item.sh</span> <span class="f">--preset</span> chihiro
+<span class="c"># start at login — per-user LaunchAgent, no root, no .app bundle; settings come from the saved state</span>
+<span class="p">./scripts/install-login-item.sh</span>
 
 <span class="c"># clean uninstall — removes only what the installer created</span>
 <span class="p">~/.local/share/co-awake/uninstall.sh</span></pre>
