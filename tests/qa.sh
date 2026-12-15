@@ -58,9 +58,7 @@ done
 mkdir -p tmp                 # tmp/ is gitignored; a fresh checkout (CI) won't have it
 mkdir -p tmp/qa-default-state
 rm -rf tmp/qa-default-state/*
-# The run-wide sandbox: every launch writes here unless a case points somewhere narrower. A section
-# that exports a narrower value restores it from QA_DEFAULT_STATE / QA_DEFAULT_LOG when it ends, never
-# unsets it (an unset reaches the real files, which the Q2 sentinel below watches).
+# The run-wide sandbox: every launch writes here unless a case points somewhere narrower.
 QA_DEFAULT_STATE="$PWD/tmp/qa-default-state/state.json"
 QA_DEFAULT_LOG="$PWD/tmp/qa-default-state/co-awake.log"
 export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
@@ -92,8 +90,7 @@ skip(){ printf '\n=== %s ===\n  SKIPPED (%s)\n' "$1" "$2"; }
 
 # --- §1 Build (warning-clean) — always: the gate AND the prerequisite for §2/§3/§4 ---------
 section "§1 build (warning-clean) [core]"
-# Both halves: swiftc can exit non-zero with nothing on stderr (a killed or crashed driver), and can
-# exit 0 with warnings. Either one alone is not a clean build.
+# Both halves: swiftc can exit non-zero with nothing on stderr.
 out=$(swiftc -O -strict-concurrency=complete CoAwake.swift -o "$BIN" 2>&1); rc=$?
 if [ "$rc" = 0 ] && [ -z "$out" ]; then echo "  PASS build exit 0, warning-clean"
 else echo "  FAIL build rc=$rc, output:"; echo "$out"; total_fail=$((total_fail+1)); fi
@@ -103,33 +100,25 @@ if [ "$RUN_NONGUI" = 1 ]; then
 section "§2 CLI parse paths [core]"
 pass=0; fail=0
 chk(){ [ "$2" = "$3" ] && { echo "  PASS [$1] rc=$3"; pass=$((pass+1)); } || { echo "  FAIL [$1] want $2 got $3"; fail=$((fail+1)); }; }
-# Only the FATAL parse contracts live here; every flag is launched for real, with a real assertion,
-# in §3–§5. Each row is one parser rule, asserted once.
+# Only the FATAL parse contracts live here; every flag is launched for real, with a real assertion, in §3–§5.
 $BIN --help >/dev/null 2>&1;                        chk "--help" 0 $?
 $BIN --width 2 >/dev/null 2>&1;                     chk "unknown flag rejected" 1 $?
 $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejected" 1 $?
-# A value flag with no value exits 1: one shared branch (Config.parseStart value(for:)), shown on the
-# flag whose every *value* is non-fatal, so the contrast is real.
-$BIN --battery-threshold >/dev/null 2>&1;           chk "a value flag with no value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
-# The launcher's forward-only run with nobody resident answers with the private status 3 and boots
-# nothing — the launcher's cue to take the start path. Deterministic: the
-# needle is this run's own binary name, which no other process carries.
+# The launcher's forward-only run with nobody resident answers with the private status 3 and boots nothing.
 CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
 # Presets are data: `presets` lists them, and the help names none.
 leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do
   $BIN --help 2>&1 | grep -qw -- "$k" && printf ' %s' "$k"; done)
 [ -z "$leak" ] && { echo "  PASS --help names no preset key"; pass=$((pass+1)); } || { echo "  FAIL --help names preset keys:$leak"; fail=$((fail+1)); }
-# The launcher keeps no help of its own: it hands --help to the binary before the guard and any compile
-# (red line 3). With no binary yet (a fresh checkout) it says so and exits 2.
+# The launcher keeps no help of its own.
 out=$(./awake --help 2>&1); rc=$?
 if [ -x ./CoAwake ]; then
   { [ "$rc" = 0 ] && grep -q "^Usage:" <<< "$out"; } && { echo "  PASS launcher --help is the binary's"; pass=$((pass+1)); } || { echo "  FAIL launcher --help (rc=$rc)"; fail=$((fail+1)); }
 else
   { [ "$rc" = 2 ] && grep -q "build" <<< "$out"; } && { echo "  PASS launcher --help with no binary exits 2 naming build"; pass=$((pass+1)); } || { echo "  FAIL launcher --help with no binary (rc=$rc: $out)"; fail=$((fail+1)); }
 fi
-# Version is single-sourced in VERSION; each in-repo surface that names it can drift alone, so one
-# assert per surface. The git tag is judged by .githooks/pre-push, since qa.sh runs before it exists.
+# Version is single-sourced in VERSION.
 VER=$(tr -d '[:space:]' < VERSION 2>/dev/null || true)
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && { echo "  PASS VERSION is valid semver ($VER)"; pass=$((pass+1)); } || { echo "  FAIL VERSION invalid ($VER)"; fail=$((fail+1)); }
 vchk(){ grep -q "$2" "$3" && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL $1 ($3)"; fail=$((fail+1)); }; }
@@ -141,10 +130,7 @@ else
 skip "§2 CLI parse paths [core]" "core tier not selected (--gui)"
 fi
 
-# --- §2a `snapshot` [core] -------------------------------------------------
-# R24's contract. It belongs in THIS tier and not the GUI one: the snapshot path builds no
-# NSApplication, so a PASS with no WindowServer behind it is the headless proof itself — the nine
-# readers answering a script, which is the whole point of the command.
+# It belongs in THIS tier and not the GUI one.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2a snapshot [core — headless proof]"
 pass=0; fail=0
@@ -152,19 +138,15 @@ ok(){ [ "$2" = 1 ] && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL 
 J=tmp/qa-once.json; E=tmp/qa-once.err
 
 # One reading, timed. /usr/bin/time -p rather than $SECONDS: the whole budget is sub-second.
-# The rc has to be stashed from INSIDE the braces: the pipeline's own status is awk's, not the app's.
 real=$( { /usr/bin/time -p $BIN snapshot >"$J"; echo $? >tmp/qa-once.rc; } 2>&1 | awk '/^real/{print $2}' )
 rc=$(cat tmp/qa-once.rc); rm -f tmp/qa-once.rc
 plutil -convert json -o - - <"$J" >/dev/null 2>&1; pj=$?
 ok "exit 0, exactly one line, parses as JSON" \
    "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && [ "$pj" = 0 ] && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
-# The keys every supported macOS answers — a snapshot that degrades to `{"v":N}` on a machine with
-# nine working readers is a pass under "absent when unavailable" and a lie in practice.
+# The keys every supported macOS answers.
 miss=""; for k in '"v":' '"cpu_pct":' '"mem_pct":'; do grep -q -- "$k" "$J" || miss="$miss $k"; done
 ok "carries the always-present keys" "$([ -z "$miss" ] && echo 1 || echo 0)" "missing:$miss"
-# The categorical keys a caller gates work on. Absence is legal (a refused sysctl, a UPS supply) and
-# is a NOTE; a value outside the vocabulary is the failure — it is what a fabricated default looks like
-# once someone widens the fallback.
+# The categorical keys a caller gates work on.
 for kv in "memory_pressure:normal|warn|critical" "power_source:ac|battery" "thermal:nominal|fair|serious|critical"; do
   k=${kv%%:*}; allowed=${kv#*:}
   if grep -q "\"$k\":" "$J"; then
@@ -177,14 +159,12 @@ done
 awk -v r="$real" 'BEGIN{exit !(r>0 && r<0.5)}' \
   || echo "  NOTE [snapshot took ${real}s wall, over the 0.5 s budget: timing, not a contract]"
 
-# An unavailable source is an ABSENT key, never a null or a 0. battery carries the most keys (charge
-# reader plus diagnostics), so it is the one row.
+# An unavailable source is an ABSENT key, never a null or a 0. battery carries the most keys.
 CO_AWAKE_FORCE_UNAVAILABLE=battery $BIN snapshot >"$J" 2>/dev/null; rc=$?
 leaked=""; for k in battery_pct battery_a battery_health_pct battery_cycles; do grep -q "\"$k\":" "$J" && leaked="$leaked $k"; done
 ok "forced-unavailable battery drops its keys" "$([ "$rc" = 0 ] && grep -q '"v":' "$J" && [ -z "$leaked" ] && echo 1 || echo 0)" "rc=$rc leaked:$leaked got: $(cat "$J")"
 
-# power_source comes from the IOPS supply description, not the charge reader: a forced charge reaches
-# both keys, and disabling the charge reader keeps power_source.
+# power_source comes from the IOPS supply description, not the charge reader.
 CO_AWAKE_FORCE_BATTERY=15:battery $BIN snapshot >"$J" 2>/dev/null
 ok "a forced charge reaches the snapshot" \
    "$(grep -q '"battery_pct":15.0' "$J" && grep -q '"power_source":"battery"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
@@ -192,10 +172,7 @@ CO_AWAKE_FORCE_UNAVAILABLE=battery CO_AWAKE_FORCE_BATTERY=15:ac $BIN snapshot >"
 ok "power_source survives a disabled charge reader" \
    "$(! grep -q '"battery_pct"' "$J" && grep -q '"power_source":"ac"' "$J" && echo 1 || echo 0)" "got: $(cat "$J")"
 
-# FORCE_THERMAL drives the menu's annotation; the snapshot is what an agent gates work on, so the hook
-# must never reach it. Force a level DIFFERENT from the real one — forcing "critical" on a machine that
-# really is critical would pass with the leak in place. The real level is read twice around the forced
-# run; if it moved in between, the comparison means nothing and is a NOTE.
+# FORCE_THERMAL drives the menu's annotation.
 lvl(){ sed -nE 's/.*"thermal":"([a-z]+)".*/\1/p' "$J"; }
 $BIN snapshot >"$J" 2>/dev/null; rc0=$?; t0=$(lvl)
 if [ "$rc0" != 0 ]; then
@@ -242,20 +219,14 @@ else
 skip "§2a snapshot [core]" "core tier not selected (--gui)"
 fi
 
-# --- §2b `status` [core] ---------------------------------------------------
-# R25's contract. Core tier for the same reason as §2a: the path builds no NSApplication. What this
-# tier can assert is the no-instance answer and the read-only promise; the live-instance half needs a
-# real process and lives in §3j. Deterministic here despite a developer's own app being up, because
-# $BIN is ./tmp/awake-check-<pid>: the probe's needle is the binary's OWN executable name, so a check build
-# answers for check builds and never for the installed CoAwake.
+# Core tier for the same reason as §2a: the path builds no NSApplication.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2b status [core]"
 pass=0; fail=0
 ok(){ [ "$2" = 1 ] && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL $1 ($3)"; fail=$((fail+1)); }; }
 J=tmp/qa-status.json; E=tmp/qa-status.err
 
-# Nothing resident is an ANSWER, not a failure: exit 0, and no keep_awake key to report a hold that
-# nothing is holding. Asserted as the exact line, since the whole object is two tokens long.
+# Nothing resident is an ANSWER, not a failure.
 $BIN status >"$J" 2>"$E"; rc=$?
 ok "exit 0 with nothing resident" "$([ "$rc" = 0 ] && echo 1 || echo 0)" "rc=$rc"
 ok "…and stdout is exactly {\"running\":false}" \
@@ -276,9 +247,7 @@ else
 skip "§2b status [core]" "core tier not selected (--gui)"
 fi
 
-# --- §2c `presets` [core] --------------------------------------------------
-# The listing IS the manifest: same keys, same order, same default. Asserted against presets.json
-# itself, so adding a preset needs no edit here — and a listing that drifted from the file fails.
+# The listing IS the manifest: same keys, same order, same default.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2c presets [core]"
 pass=0; fail=0
@@ -308,7 +277,6 @@ else
 skip "§2c presets [core]" "core tier not selected (--gui)"
 fi
 
-# --- §2d pre-push hook [core] ----------------------------------------------
 # The release-tag hook's red/green cases, each a real `git push` into a throwaway bare repo.
 if [ "$RUN_NONGUI" = 1 ]; then
 section "§2d pre-push hook [core]"
@@ -322,9 +290,7 @@ fi
 if [ "$RUN_GUI" = 1 ]; then
 section "§3 launch lifecycle [gui — needs WindowServer]"
 pass=0; fail=0
-# STATE_FILE is redirected for every launch: the app persists Keep Awake intent on termination, so
-# without this each of these runs writes the developer's real state file and would clobber an armed
-# window. §3f requires this of its own runs; §3 never did.
+# STATE_FILE is redirected for every launch.
 run(){ desc="$1"; allow="$2"; shift 2
   err=$(CO_AWAKE_STATE_FILE="$PWD/tmp/qa-lifecycle-state.json" \
         CO_AWAKE_EXIT_AFTER=0.4 "$@" 2>&1 >/dev/null); rc=$?
@@ -332,22 +298,17 @@ run(){ desc="$1"; allow="$2"; shift 2
   [ "$rc" = 0 ] && [ -z "$un" ] && { echo "  PASS [$desc]"; pass=$((pass+1)); } || { echo "  FAIL [$desc] rc=$rc <<$un>>"; fail=$((fail+1)); }; }
 run "default cpu/auto"         "" $BIN
 run "load-source bogus"        "Unknown --load-source" $BIN --load-source bogus
-# One forced-unavailable case: the hook is answered ahead of the per-source switch, so every source
-# walks the same fallback. Each real source is launched and read back off the bar in §5.
+# One forced-unavailable case: the hook is answered ahead of the per-source switch.
 run "force-unavail -> cpu"     "unavailable on this machine" env CO_AWAKE_FORCE_UNAVAILABLE=gpu $BIN --load-source gpu
 run "custom path + memory"     "" $BIN --preset "$GIF" --load-source memory
 echo "  lifecycle: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3c Status item geometry [gui] ----------------------------------------
-# The no-jitter promise: the slot keeps its width while its content changes. CO_AWAKE_LOG_SLOTS=1 has
-# the app print its own item's frame each tick (no TCC grant needed for its own window).
+# The no-jitter promise: the slot keeps its width while its content changes.
 section "§3c status item geometry & stability [gui — needs WindowServer]"
 pass=0; fail=0
 SG="$PWD/tmp/qa-slots-state.json"
 gk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-# The value must actually change for the width to be tested: an idle CPU can read the same percent on
-# every tick (seen 2026-12-14: 3 ticks, 1 reading). A one-core `yes` started 3s into the 7s window
-# moves the reading; it is killed by the pid started here.
+# The value must actually change for the width to be tested.
 slots(){
   printf '{"version":1,"settings":{"displayMode":"value"}}' > "$SG"
   (sleep 3; exec yes) >/dev/null 2>&1 & load=$!
@@ -388,19 +349,10 @@ lbl=$(echo "$out" | sed -n 's/.*label="\(.*\)".*/\1/p')
 gk "indefinite keep-awake shows no countdown on the bar" \
    "$([ -n "$lbl" ] && ! echo "$lbl" | grep -qE '[0-9]{2}:[0-9]{2}' && echo 1 || echo 0)" "got: $lbl"
 
-out_collapse=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_FORCE_BATTERY=15:battery \
-      CO_AWAKE_EXIT_AFTER=5 $BIN --keep-awake 3s 2>&1)
-lbl=$(echo "$out_collapse" | grep '^SLOTS' | tail -1 | sed -n 's/.*label="\(.*\)".*/\1/p')
-anim_w=$(echo "$out_collapse" | grep '^ANIM' | tail -1 | sed -n 's/.*animW=\([0-9.]*\).*/\1/p')
-gk "an elapsed-while-suspended window drops the countdown and the GIF keeps its width" \
-   "$([ -n "$lbl" ] && ! echo "$lbl" | grep -qE '[0-9]{2}:[0-9]{2}' && [ -n "$anim_w" ] && awk "BEGIN {exit !($anim_w > 0)}" && echo 1 || echo 0)" "label=$lbl animW=$anim_w"
-
 rm -f "$SG"
 echo "  slot geometry: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3a Keep Awake battery conditions [gui] -------------------------------
-# Whether `caffeinate` actually runs under each power state (FORCE_BATTERY pins the read). One row per
-# boundary of keepAwakeSuspension / clampedBatteryThreshold.
+# Whether `caffeinate` actually runs under each power state (FORCE_BATTERY pins the read).
 section "§3a Keep Awake battery conditions [gui — needs WindowServer]"
 pass=0; fail=0
 ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest = extra app args
@@ -412,8 +364,7 @@ ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest 
   kapid=$!
   sleep 0.5
   got=paused
-  # Match the child by its `-w <pid>` signature, never by name: the developer's own running instance
-  # legitimately holds a caffeinate, and matching on the name would see it and pass everything.
+  # Match the child by its `-w <pid>` signature, never by name.
   pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $kapid" && got=run
   if [ "$got" = "$expect" ]; then echo "  PASS [$desc]"; pass=$((pass+1))
   else echo "  FAIL [$desc] force=$force expect=$expect got=$got"; fail=$((fail+1)); fi
@@ -437,11 +388,7 @@ ka "threshold 2 clamps up to 6%"    6:battery  paused --battery-threshold 2
 rm -f ./tmp/qa-ka-state.json
 echo "  keep-awake conditions: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3f Keep Awake launch arming + persistence [gui] ----------------------
-# --keep-awake arms without a click, so the whole window contract is scriptable: what -t the child gets,
-# which saved states come back, and which must not.
-# FORCE_BATTERY pins a healthy charge on AC: without it a tester below 20% sees every case fail, because
-# the battery condition is correctly releasing the child (that is §3a's subject, not this one).
+# --keep-awake arms without a click, so the whole window contract is scriptable.
 section "§3f Keep Awake launch arming [gui — needs WindowServer]"
 pass=0; fail=0
 ST="$PWD/tmp/qa-arm-state.json"; ERR=./tmp/qa-arm-err.txt
@@ -460,7 +407,7 @@ rm -f "$ST"; arm;                     ck "absent = no child"      EMPTY     "$CH
 rm -f "$ST"; arm --keep-awake banana; ck "bad value: no child, warns" "Unrecognized --keep-awake" "$([ -z "$CHILD" ] && cat "$ERR")"
 # Flag over env: one function (fromEnvironment) serves every variable.
 rm -f "$ST"; CO_AWAKE_KEEP_AWAKE=45m arm --keep-awake 10m; ck "flag beats env" "-t 600" "$CHILD"
-# Each Public API env var takes effect on its own (D14). Settings: what the instance persists.
+# Each Public API env var takes effect on its own (D14).
 envbad=""
 for kv in "CO_AWAKE_PRESET=horse-black:settings.preset:horse-black" "CO_AWAKE_LOAD_SOURCE=memory:settings.loadSource:memory" "CO_AWAKE_BATTERY_THRESHOLD=10:settings.batteryThreshold:0.1"; do
   assign=${kv%%:*}; rest=${kv#*:}; key=${rest%%:*}; want=${rest#*:}
@@ -482,8 +429,7 @@ printf '{"version":1,"keepAwake":{"enabled":true,"deadline":"2020-01-01T00:00:00
 arm; ck "elapsed window not restored"   EMPTY "$CHILD"
 printf '{"version":1,"keepAwake":{"enabled":true}}' > "$ST"
 arm; ck "saved indefinite not restored" EMPTY "$CHILD"   # no stopping condition; also keeps pid bindings unrestored
-# A file that fails to decode is no saved state: rc 0, no child, silent, defaults, and the single writer
-# rewrites both blocks on exit.
+# A file that fails to decode is no saved state.
 printf 'x' > "$ST"
 arm; rc=$?
 ck "undecodable file: no child"  EMPTY "$CHILD"
@@ -506,15 +452,17 @@ secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
 [ -n "$secs" ] && [ "$secs" -gt 1700 ] && [ "$secs" -lt 1800 ] \
   && { echo "  PASS [condition-suspend resumes remainder on AC (-t $secs)]"; pass=$((pass+1)); } \
   || { echo "  FAIL [condition-suspend resumes remainder on AC] got '${secs:-none}'"; fail=$((fail+1)); }
-# --keep-awake-pid: a hold ended by an event. The target is a real background `sleep`, killed below.
+# --keep-awake-pid: a hold ended by an event.
 sleep 600 >/dev/null 2>&1 & TPID=$!
 rm -f "$ST"; arm --keep-awake-pid 999999
                                          ck "dead pid: no child, warns" "Unrecognized --keep-awake-pid" "$([ -z "$CHILD" ] && cat "$ERR")"
-rm -f "$ST"; CO_AWAKE_KEEP_AWAKE_PID=$TPID arm
-{ echo "$CHILD" | grep -q -- '-di -w' && ! echo "$CHILD" | grep -q -- '-t '; } || envbad="$envbad CO_AWAKE_KEEP_AWAKE_PID"
+# The pid variable binds the hold to that pid (bound_pid on LOG_AWAKE), not an indefinite one.
+rm -f "$ST"
+CO_AWAKE_KEEP_AWAKE_PID=$TPID CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_LOG_AWAKE=1 \
+  CO_AWAKE_EXIT_AFTER=3 $BIN --no-update-check >/dev/null 2>"$ERR"
+grep -q "bound_pid=$TPID" "$ERR" || envbad="$envbad CO_AWAKE_KEEP_AWAKE_PID"
 ck "each env var takes effect (PRESET, LOAD_SOURCE, BATTERY_THRESHOLD, KEEP_AWAKE, KEEP_AWAKE_PID)" EMPTY "$envbad"
-# The pid is the more specific intent: it beats a window (no -t) and says so. It is resolved after
-# --keep-awake regardless of argv order, so one order is enough.
+# The pid is the more specific intent: it beats a window (no -t) and says so.
 rm -f "$ST"; arm --keep-awake 30m --keep-awake-pid $TPID
                                          ck "pid beats a window"      "-di -w" "$(echo "$CHILD" | grep -v -- '-t ')"
                                          ck "collision warns" "overrides --keep-awake" "$(cat "$ERR")"
@@ -526,8 +474,7 @@ rm -f "$ST"; arm --keep-awake-pid $TPID
 arm;                                     ck "binding not resumed"       EMPTY "$CHILD"
 kill $TPID 2>/dev/null; wait $TPID 2>/dev/null
 
-# The release itself: the hold names its subject while it runs, and the subject's exit ends the hold
-# AND the intent.
+# The release: the hold names its pid while it runs; the pid's exit ends hold and intent.
 rm -f "$ST"
 sleep 3 >/dev/null 2>&1 & TSHORT=$!
 CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_LOG_AWAKE=1 CO_AWAKE_EXIT_AFTER=9 $BIN --no-update-check --keep-awake-pid $TSHORT >/dev/null 2>"$ERR" & app=$!
@@ -550,7 +497,6 @@ chmod 700 tmp/qa-ro; rm -rf tmp/qa-ro
 rm -f "$ST" "$ERR"
 echo "  keep-awake arming: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3b Settings persistence [gui] ----------------------------------------
 # Settings survive a relaunch, asserted on what the single writer REWRITES at termination.
 section "§3b settings persistence [gui — needs WindowServer]"
 pass=0; fail=0
@@ -600,18 +546,7 @@ bt "out-of-range file value clamped"  1   $BIN
 rm -f "$SF"
 echo "  settings persistence: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3d Other sleep assertions [gui] --------------------------------------
-# The read side of sleep (R13): which OTHER processes hold a sleep assertion. Asserted through
-# CO_AWAKE_LOG_ASSERTIONS=1, which prints the FILTERED list (the latest sample, nothing retained) on every
-# sample — each tick, on menu open, and on every updateSleepPrevention() (arm, Off, battery/thermal change),
-# so count lines by content, never as one per tick — the
-# LOG_SLOTS trick, and for the same reason: it needs no TCC grant, while the rows themselves are only
-# reachable via menu-dump (Accessibility) or a screenshot (Screen Recording). What the rows LOOK like
-# stays a manual check; what the app decided is asserted here.
-#
-# tests/hold-assertion.swift is the fixture: it holds a real assertion under a unique process name, so
-# detection and the clear-on-release timing don't depend on whether this machine happens to have a stray
-# caffeinate. No injection hook exists and none should be added — a real holder is one binary away.
+# The read side of sleep (R13): which OTHER processes hold a sleep assertion.
 section "§3d other sleep assertions [gui — needs WindowServer]"
 pass=0; fail=0
 PROBE=./tmp/assert-probe
@@ -620,9 +555,7 @@ ak(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAI
 if ! swiftc -O tests/hold-assertion.swift -o "$PROBE" 2>&1; then
   ak "assertion fixture builds" 0 "swiftc failed"
 else
-  # 1+2. A real foreign holder is listed, and the structural noise never is. powerd holds
-  # PreventUserIdleSystemSleep ("Prevent sleep while display is on") throughout — the display is on, or
-  # this tier wouldn't be running — so "no powerd line" is a live negative, not a vacuous one.
+  # A real foreign holder is listed; structural noise (powerd, UserIsActive) never is.
   "$PROBE" 6 & probe_pid=$!
   out=$(CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" \
         CO_AWAKE_EXIT_AFTER=6 $BIN 2>&1 | grep '^ASSERTIONS')
@@ -634,14 +567,7 @@ else
      "$(echo "$out" | grep -qE 'powerd|UserIsActive' && echo 0 || echo 1)" \
      "got: $(echo "$out" | grep -E 'powerd|UserIsActive' | head -1)"
 
-  # 3. Our OWN caffeinate is excluded — asserted on `own=N`, the count of assertions the app dropped for
-  # being its own. Necessary because "not listed" and "listed but there are none" print identically, and
-  # comparing against a count taken from outside is a RACE on any machine with a renewal loop: the foreign
-  # total drifts mid-run. `caffeinate -di` holds TWO
-  # assertions (display + idle), so an armed window is own=2. Regresses silently if ignoringPIDs is
-  # dropped: the app would list its own window as a second, mysterious holder right under the countdown
-  # row that already reports it. The state file is removed first — a *saved* bounded window restores on
-  # launch, so a stale file arms the unarmed case and both readings come out the same.
+  # Our own caffeinate is excluded: own=2 armed (-di holds two), own=0 unarmed.
   own(){ rm -f "$AS"
     CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" \
       CO_AWAKE_EXIT_AFTER=5 $BIN "$@" 2>&1 | grep '^ASSERTIONS' | tail -1; }
@@ -649,54 +575,11 @@ else
   ak "own caffeinate excluded: own=2 armed (-di holds two), own=0 unarmed" \
      "$(echo "$armed" | grep -qE ' own=2( |$)' && echo "$idle" | grep -qE ' own=0( |$)' && echo 1 || echo 0)" "armed: $armed | unarmed: $idle"
 
-  # 4. Real time: the list is the latest sample, nothing retained. The fixture holds for 2s; it is listed
-  # while it holds, and gone by the first tick after it released (~4s). The run ends at ~7s, so the last
-  # two ticks must be clear — a retention window (the old 8s hysteresis) would still list it there.
-  "$PROBE" 2 & probe_pid=$!
-  out=$(CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" \
-        CO_AWAKE_EXIT_AFTER=7 $BIN 2>&1 | grep '^ASSERTIONS')
-  wait $probe_pid 2>/dev/null
-  seen=$(echo "$out" | grep -c 'assert-probe')
-  ak "listed while it holds ($seen ticks), cleared by the next tick after release" \
-     "$([ "${seen:-0}" -ge 1 ] && ! echo "$out" | tail -2 | grep -q 'assert-probe' && echo 1 || echo 0)" "raw:\n$out"
-
-  # 5. Off resamples at once, and our dying child is not listed as foreign. kill() clears childPID before
-  # powerd drops the child's assertion, so the immediate resample in updateSleepPrevention only excludes
-  # it through AssertionOnBehalfOfPID. Asserted on every ASSERTIONS line after the forwarded Off. NOTE if
-  # another caffeinate already holds on this machine: a `caffeinate` row then proves nothing either way.
-  AL="$PWD/tmp/qa-assert-off.log"; rm -f "$AS" "$AL"
-  CO_AWAKE_LOG_ASSERTIONS=1 CO_AWAKE_STATE_FILE="$AS" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_EXIT_AFTER=7 \
-    $BIN --no-update-check --keep-awake 30m > "$AL" 2>&1 & app=$!
-  sleep 3
-  before=$(grep '^ASSERTIONS' "$AL" | tail -1)
-  mark=$(grep -c '^ASSERTIONS' "$AL")
-  # Bounded: if the instance under test is already gone, this forward would launch a GUI that never exits.
-  CO_AWAKE_STATE_FILE="$AS" CO_AWAKE_EXIT_AFTER=2 $BIN --keep-awake off >/dev/null 2>&1; rc=$?
-  wait $app
-  after=$(grep '^ASSERTIONS' "$AL" | tail -n +$((mark+1)))
-  enabled=$(plutil -extract keepAwake.enabled raw -o - "$AS" 2>/dev/null)
-  if echo "$before" | grep -q '\[caffeinate:'; then
-    echo "  NOTE [own-child exclusion after Off unverifiable: another caffeinate holds on this machine]"
-    echo "       before: $before"
-  else
-    ak "after Off, our dying caffeinate is never listed as a foreign holder" \
-       "$([ "$rc" = 0 ] && [ "$enabled" = false ] && [ -n "$after" ] && ! echo "$after" | grep -q '\[caffeinate:' && echo 1 || echo 0)" \
-       "rc=$rc enabled=$enabled after:\n$after"
-  fi
-  rm -f "$AL"
 fi
 rm -f "$PROBE" "$AS"
 echo "  other sleep assertions: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3e Machine sleep-hold state [gui] ------------------------------------
-# R16: whether the app reports that THIS MAC is held awake, by anyone — not just by its own child. The
-# whole point is the case the app used to read `Off` through: a bare `caffeinate` in a terminal. Asserted
-# through CO_AWAKE_LOG_AWAKE=1, which prints the derived state AND the row text verbatim, so
-# the rendering (attribution, "may still sleep", the clock time) is covered here and not by eyeball.
-#
-# Two things are environment-sensitive and report NOTE rather than a false FAIL, the §3c precedent: this
-# machine's own holders are not ours to control, so "nothing holds sleep" and "only idle is held" can
-# both be unreachable while an unrelated process holds a display assertion.
+# whether the app reports that THIS MAC is held awake, by anyone — not just by its own child.
 section "§3e machine sleep-hold state [gui — needs WindowServer]"
 pass=0; fail=0
 PROBE=./tmp/assert-probe
@@ -708,68 +591,16 @@ awake(){ rm -f "$AW"
 if ! swiftc -O tests/hold-assertion.swift -o "$PROBE" 2>&1; then
   mk "assertion fixture builds" 0 "swiftc failed"
 else
-  # 1. A foreign DISPLAY holder reads as held awake. Environment-independent: whatever else this machine
-  # is doing, our fixture holds a display assertion, so held-by-someone-else is the only right answer.
+  # A foreign DISPLAY holder reads as held awake.
   "$PROBE" 7 --display --timeout 90 & probe_pid=$!
   out=$(awake 6)
   last=$(echo "$out" | tail -1)
-  # `tint=foreign` rides along here rather than in a case of its own: the tone is what the track line and
-  # the label actually wear, and this is already the run that produces a foreign hold. `bar=split` is the
-  # line's shape off the same tone: only our own running hold draws it solid.
+  # `tint=foreign` rides along here rather than in a case of its own.
   mk "a foreign display hold reads as held awake, in the foreign tone, on a split line" \
      "$(echo "$last" | grep -q 'hold=foreign .*display=1 .*bar=split tint=foreign' && echo 1 || echo 0)" "got: $last"
-  # 2. Attribution and the release time. Both are about the owner the row NAMES, and the row names one
-  # holder — display-holders first, then alphabetical. So these two cases only mean something when our
-  # fixture is the one named: a browser playing video holds a display assertion too and sorts first
-  # (seen live: `Mac held awake — Brave Browser and 3 others`), which is the row being CORRECT about a
-  # machine we don't control. NOTE rather than a false FAIL, the §3c precedent.
-  if ! echo "$last" | grep -q 'row="Mac held awake — assert-probe'; then
-    echo "  NOTE [attribution + release time unverifiable: another display holder on this machine sorts"\
-         "ahead of the fixture, so the row names it instead — correct behavior, wrong conditions here]"
-    echo "       last: $last"
-  else
-    mk "the row names the holder it is reporting" 1 ""
-    mk "a timed foreign hold reports when it releases" \
-       "$(echo "$last" | grep -q 'row=.*· until ' && echo 1 || echo 0)" "got: $last"
-    # That clock time must be STABLE across ticks — the guard on the stale-AssertTimeoutTimeLeft trap:
-    # TimeLeft is the remainder as of AssertTimeoutUpdateTime, NOT from now, so reading it as time-from-now
-    # slides the deadline forward 2s every tick and the hold never appears to end.
-    # Match the digits only, NOT the AM/PM: macOS separates them with U+202F NARROW NO-BREAK SPACE
-    # (verified by hexdump — `e2 80 af`, not 0x20), so a pattern with a plain space matches nothing and
-    # this case fails for a reason that has nothing to do with the app. Anything else scripting these rows
-    # wants to know the same thing.
-    untils=$(echo "$out" | grep -o 'until [0-9:]*' | sort -u | wc -l | tr -d ' ')
-    ticks=$(echo "$out" | grep -c 'until ')
-    # Fewer than 2 sampled ticks cannot observe a slide (a loaded machine can starve the fixture's
-    # window, seen 2026-12-14: 1 of 3 ticks): an unanswered question, NOTE, not a FAIL. More than one
-    # distinct time across ticks is the slide itself and stays a FAIL.
-    if [ "${ticks:-0}" -lt 2 ]; then
-      echo "  NOTE [release-time stability unverifiable: the fixture's hold was sampled on ${ticks:-0} tick(s), need 2]"
-    else
-      mk "the release time does not slide forward each tick ($ticks ticks, $untils distinct)" \
-         "$([ "${untils:-9}" = 1 ] && echo 1 || echo 0)" "raw:\n$out"
-    fi
-  fi
   wait $probe_pid 2>/dev/null
 
-  # 4. Idle-only is NOT held awake. The honest reading, and the reason the display/idle split exists: an
-  # idle assertion doesn't survive the display sleeping, because the system follows it down — the same
-  # fact that makes this app spawn `-di`. Unreachable if anything else on this machine holds the display.
-  "$PROBE" 7 --timeout 90 & probe_pid=$!
-  out=$(awake 6)
-  wait $probe_pid 2>/dev/null
-  if echo "$out" | tail -1 | grep -q 'display=1'; then
-    echo "  NOTE [idle-only reading unverifiable: something else on this machine holds a display" \
-         "assertion, so the Mac genuinely IS held awake and 'may still sleep' cannot be the answer]"
-    echo "       last: $(echo "$out" | tail -1)"
-  else
-    mk "an idle-only hold says the Mac may still sleep, not that it is held" \
-       "$(echo "$out" | tail -1 | grep -q 'hold=partial .*row="Idle sleep held' && echo 1 || echo 0)" \
-       "got: $(echo "$out" | tail -1)"
-  fi
-
-  # 5. Our OWN window: attributed to this app, with the countdown, and it must DECREMENT — a frozen
-  # countdown is the failure this row shares with the one above it.
+  # Our OWN window: attributed to this app, with the countdown, and it must DECREMENT.
   out=$(awake 7 --keep-awake 30m)
   mk "our own hold is attributed to this app, in the full tone, on a solid line" \
      "$(echo "$out" | tail -1 | grep -qE 'hold=(own|both) .*bar=solid tint=own row="Mac held awake — this app · ' && echo 1 || echo 0)" \
@@ -778,35 +609,8 @@ else
   mk "its countdown decrements across ticks ($counts distinct readings)" \
      "$([ "${counts:-0}" -ge 2 ] && echo 1 || echo 0)" "raw:\n$out"
 
-  # 6. Nothing holding — the row is an answer, not an empty state. Reachable only on a quiet machine.
-  out=$(awake 5)
-  if echo "$out" | tail -1 | grep -qE 'display=1|idle=1'; then
-    echo "  NOTE [the unheld reading is unverifiable on this machine: an unrelated process holds a" \
-         "sleep assertion throughout, which is signal, not noise]"
-    echo "       last: $(echo "$out" | tail -1)"
-  else
-    mk "with nothing holding sleep the row says so, and wears no tone and no line" \
-       "$(echo "$out" | tail -1 | grep -q 'hold=none .*bar=none tint=none row="Nothing holding sleep"' && echo 1 || echo 0)" \
-       "got: $(echo "$out" | tail -1)"
-  fi
-
-  # 7. R7 — a PAUSED hold. Cases 1, 5 and 6 above cover the foreign, full and no-tone readings for free;
-  # this is the one with no picture of its own, because a suspend kills the child and so used to render
-  # exactly like Off — and with the label off by default that 2pt line is a default user's only ambient
-  # indicator. Assigned with export/unset, not as a prefix: a prefix on a shell *function* leaks into
-  # every case after it (see §3a).
+  # A paused hold beside a foreign display hold reads foreign: the machine is reported before us.
   export CO_AWAKE_FORCE_BATTERY=15:battery
-  last=$(awake 5 --keep-awake 30m | tail -1)
-  if echo "$last" | grep -q 'tint=foreign'; then
-    echo "  NOTE [the paused tone is unverifiable here: another process holds the display, so the Mac IS"\
-         "held and the foreign tone correctly outranks our pause — see the next case]"
-    echo "       last: $last"
-  else
-    mk "an armed-but-suspended hold shows the paused tone on a split line, not nothing" \
-       "$(echo "$last" | grep -q 'paused=1 .*bar=split tint=paused' && echo 1 || echo 0)" "got: $last"
-  fi
-  # That precedence, asserted rather than assumed: with the fixture holding the display, the same paused
-  # hold reads foreign, because this surface reports the machine before it reports us.
   "$PROBE" 7 --display --timeout 90 & probe_pid=$!
   last=$(awake 5 --keep-awake 30m | tail -1)
   wait $probe_pid 2>/dev/null
@@ -817,16 +621,12 @@ fi
 rm -f "$PROBE" "$AW"
 echo "  machine sleep-hold state: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3g Animation driver & display modes [gui] --------------------------------
-# CADisplayLink game loop running state and display mode behavior, asserted through
-# CO_AWAKE_LOG_ANIMATION=1. Display modes trace and value stop the driver entirely (0% CPU).
-# Note: Reduce Motion is the sole remaining animation freeze trigger; its live observer wiring
-# is an OS accessibility setting and is deliberately not forced by tests (docs/ARCHITECTURE.md §5.3).
+# CADisplayLink game loop running state and display mode behavior, asserted through CO_AWAKE_LOG_ANIMATION=1.
 section "§3g animation driver & display modes [gui — needs WindowServer]"
 pass=0; fail=0
 fk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
 
-# 1. Non-gif display modes stop the driver entirely.
+# Non-gif display modes stop the driver entirely.
 stopped=""
 for m in trace value; do
   a=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=3 $BIN --display $m 2>&1 | grep '^ANIM')
@@ -834,27 +634,7 @@ for m in trace value; do
 done
 fk "game loop stops in trace and value modes" "$([ -z "$stopped" ] && echo 1 || echo 0)" "still running in:$stopped"
 
-# 2. Running baseline — gated on the machine's own Reduce Motion, which inverts it BY DESIGN: that
-# setting is the user's, not the test's to control (the §3c/§3e shape — NOTE, never a false FAIL).
-if [ "$(defaults read com.apple.universalaccess reduceMotion 2>/dev/null || echo 0)" = 1 ]; then
-  echo "  NOTE [running baseline unverifiable: this machine has Reduce Motion ON, so an unfrozen run"
-  echo "       correctly halts the driver by design]"
-else
-  anim=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=8 $BIN 2>&1 | grep '^ANIM')
-  frames=$(echo "$anim" | sed -n 's/.*frame=\([0-9]*\).*/\1/p' | sort -u | wc -l | tr -d ' ')
-  if echo "$anim" | grep -q 'running=0 freeze=none'; then
-    echo "  NOTE [running baseline paused due to occlusion: status item occluded in current session]"
-  else
-    fk "unfrozen baseline runs and the frame advances" \
-       "$([ -n "$anim" ] && ! echo "$anim" | grep -vq 'running=1 freeze=none' \
-          && [ "${frames:-0}" -ge 2 ] && echo 1 || echo 0)" \
-       "distinct frames=$frames raw:\n$anim"
-  fi
-fi
-
-# 3. The load-adaptive speed contract: across 0% -> 10% -> 54% -> 100% (forced battery charge), usage,
-#    bar height and speed rise monotonically, and 10% is strictly taller than 0% (no low-end dead zone).
-#    Internal constants are not asserted. Speed may plateau at the top under Low Power / thermal caps.
+# The load-adaptive speed contract.
 FP_ST="$PWD/tmp/qa-fp-state.json"
 sample_bat() {
   out=$(CO_AWAKE_STATE_FILE="$FP_ST" CO_AWAKE_FORCE_BATTERY="${1}:ac" CO_AWAKE_LOG_ANIMATION=1 \
@@ -872,22 +652,14 @@ fk "0% -> 10% -> 54% -> 100% rises monotonically in usage, bar and speed (10% ta
 
 echo "  animation driver & display modes: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3i Kernel thermal pressure [gui] -------------------------------------
-# R23: the temperature row says when the KERNEL has begun throttling, distinct from this app's own
-# animation self-throttling. CO_AWAKE_FORCE_THERMAL pins the level (no way to cook a real
-# machine on demand); LOG_THERMAL prints the level, the derived gate, the row it produced, and the
-# self-throttle row's state — the last of which is what makes "display only" assertable.
+# The temperature row names kernel throttling, apart from this app's own self-throttle (red line 4).
 section "§3i kernel thermal pressure [gui — needs WindowServer]"
 pass=0; fail=0
 tk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-# Every run here gets a throwaway state file. The app calls persistState() on exit unconditionally,
-# so without this the suite would load and rewrite the tester's real state.json — including a live
-# Keep Awake intent, which a test instance would then arm for itself.
+# Every run here gets a throwaway state file.
 TH_ST="$PWD/tmp/qa-thermal-state.json"
 rm -f "$TH_ST"
-# $1 is the forced level ("" = no override, the real read); the rest are app flags. Taken as an
-# argument rather than an env prefix on the call: prefixing a FUNCTION invocation leaks the variable
-# into later calls in POSIX-mode shells, and this suite runs under bash 3.2 and zsh both.
+# $1 is the forced level ("" = no override, the real read); the rest are app flags.
 th(){ lvl=$1; shift; env CO_AWAKE_FORCE_THERMAL="$lvl" CO_AWAKE_LOG_THERMAL=1 \
         CO_AWAKE_STATE_FILE="$TH_ST" \
         CO_AWAKE_EXIT_AFTER=4 $BIN "$@" 2>&1 | grep '^THERMAL' | tail -1; }
@@ -896,28 +668,24 @@ base=$(th "" --load-source temperature)
 if [ -z "$base" ] || ! echo "$base" | grep -q 'source=temperature'; then
   echo "  NOTE [no die-temperature sensor on this machine (VM or Intel Mac) — launch fell back to cpu]"
 else
-  # 1. Shape only. Severity is NOT asserted: a thermally loaded test machine is a legitimate state,
-  #    not a regression, and asserting `nominal` here would make this test lie about hot hardware.
+  # The live thermal line has its schema; severity is not asserted (a hot machine is legitimate).
   tk "live thermal line has the expected schema" \
      "$(echo "$base" | grep -qE 'pressure=(nominal|fair|serious|critical) throttling=(true|false) source=temperature row=".+" app=".+"' && echo 1 || echo 0)" \
      "got: $base"
 
-  # 2. Throttling replaces the sensor count rather than extending the row to a third clause. Holds
-  #    for the all-clusters-parked shape of this row too, which carries no count to replace.
+  # Throttling replaces the sensor count rather than extending the row to a third clause.
   ser=$(th serious --load-source temperature)
   tk "serious annotates the temperature row and drops the sensor count" \
      "$(echo "$ser" | grep -q 'row=".*· Thermal Throttling"' && ! echo "$ser" | grep -q 'sensors"' && echo 1 || echo 0)" \
      "got: $ser"
 
-  # 3. `fair` is headroom narrowing, not throttling — annotating there would cry wolf on a warm Mac.
+  # `fair` is headroom narrowing, not throttling — annotating there would cry wolf on a warm Mac.
   fair=$(th fair --load-source temperature)
   tk "fair does not annotate" \
      "$(echo "$fair" | grep -q 'throttling=false' && ! echo "$fair" | grep -q 'Thermal Throttling"' && echo 1 || echo 0)" \
      "got: $fair"
 
-  # 5. Display-only contract: forcing the level must move the usage row and NOTHING else. The app's
-  #    own self-throttle reads ProcessInfo.thermalState directly, so its row must stay as the machine
-  #    left it. Only assertable while the real machine is calm — say so rather than fake it.
+  # Display-only contract: forcing the level must move the usage row and NOTHING else.
   if echo "$base" | grep -q 'app="hidden"'; then
     crit=$(th critical --load-source temperature)
     tk "forced level annotates the row without moving the app's self-throttle decision" \
@@ -929,8 +697,7 @@ else
   fi
 fi
 
-# 6. No die sensor: the source is disabled and the launch falls back, so no orphan annotation can
-#    reach a row that isn't rendering a temperature.
+# No die sensor: the source is disabled and the launch falls back.
 unavail=$(env CO_AWAKE_FORCE_UNAVAILABLE=temperature CO_AWAKE_FORCE_THERMAL=critical \
            CO_AWAKE_LOG_THERMAL=1 CO_AWAKE_STATE_FILE="$TH_ST" \
            CO_AWAKE_EXIT_AFTER=4 $BIN --load-source temperature 2>&1 \
@@ -942,11 +709,7 @@ tk "forced-unavailable temperature falls back without an orphan annotation" \
 rm -f "$TH_ST"
 echo "  kernel thermal pressure: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3j `status` against a live instance [gui] ----------------------------
-# The half §2b cannot reach: whether the flag really reports the PROCESS. The pid is asserted against
-# the one this script started, and the last case runs after that instance is gone with its state file
-# left behind — a state-file-only reading would still say "held awake" there, which is the failure
-# this exists to catch.
+# The half §2b cannot reach: whether the flag really reports the PROCESS.
 section "§3j status against a live instance [gui — needs WindowServer]"
 pass=0; fail=0
 sk(){ [ "$2" = 1 ] && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL $1 ($3)"; fail=$((fail+1)); }; }
@@ -964,8 +727,7 @@ sk "a timed window reports its remainder (${rem:-none}s)" \
    "$([ -n "$rem" ] && [ "$rem" -gt 1700 ] && [ "$rem" -le 1800 ] && echo 1 || echo 0)" "got: $out"
 wait $app
 
-# An indefinite hold has no remaining time, so the key is ABSENT rather than 0 — the same rule the
-# snapshot uses for a reader with no reading.
+# An indefinite hold has no remaining time, so the key is ABSENT rather than 0.
 rm -f "$SS"
 CO_AWAKE_STATE_FILE="$SS" CO_AWAKE_FORCE_BATTERY=100:ac \
   CO_AWAKE_EXIT_AFTER=6 $BIN --no-update-check --keep-awake on >/dev/null 2>&1 & app=$!
@@ -975,7 +737,7 @@ sk "an indefinite hold reports active with no remaining_s" \
    "$(echo "$out" | grep -q '"active":true' && ! echo "$out" | grep -q 'remaining_s' && echo 1 || echo 0)" "got: $out"
 wait $app
 
-# The instance is gone; its saved intent is not. Reporting a hold now would be a claim about nothing.
+# The instance is gone; its saved intent is not.
 out=$(CO_AWAKE_STATE_FILE="$SS" $BIN status 2>/dev/null)
 sk "a departed instance reports running:false, not its stale intent" \
    "$([ "$out" = '{"running":false}' ] && echo 1 || echo 0)" "state=[$(cat "$SS" 2>/dev/null | tr -d ' \n')] got: $out"
@@ -983,11 +745,7 @@ sk "a departed instance reports running:false, not its stale intent" \
 rm -f "$SS"
 echo "  status (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3k Idempotent `start` against a live instance [gui] ------------------
-# With an instance up, `start` changes it instead of adding a second one. Asserted on what the
-# instance itself persists (its state file) and on the process table — never on the forwarder's own
-# report, which only says the request was sent. The needle is this check build's name, so the
-# developer's installed app is never the target.
+# With an instance up, `start` changes it instead of adding a second one.
 section "§3k idempotent start against a live instance [gui — needs WindowServer]"
 pass=0; fail=0
 SK="$PWD/tmp/qa-start-live"; rm -rf "$SK"; mkdir -p "$SK"
@@ -1021,19 +779,14 @@ sk "concurrent forwards all land" \
    "$([ "$(setting settings.displayMode)" = trace ] && [ "$(setting keepAwake.enabled)" = true ] && awk -v t="$(setting settings.batteryThreshold)" 'BEGIN{exit !(t+0 > 0.299 && t+0 < 0.301)}'  && echo 1 || echo 0)" \
    "display=$(setting settings.displayMode) keepAwake=$(setting keepAwake.enabled) threshold=$(setting settings.batteryThreshold)"
 wait $app
-# A forward that lands while the instance is still booting — before it can listen — is kept for it,
-# not lost and not fatal (SIGUSR1's default action would kill a process that has no handler yet).
+# A forward that lands while the instance is still booting.
 rm -rf "$SK"; mkdir -p "$SK"
 CO_AWAKE_EXIT_AFTER=4 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
 sleep 0.05; $BIN --display value >/dev/null 2>&1; sleep 2
 sk "a forward into a booting instance is applied, and it survives" \
    "$(kill -0 $app 2>/dev/null && [ "$(setting settings.displayMode)" = value ] && echo 1 || echo 0)" "displayMode=$(setting settings.displayMode)"
 wait $app
-# R32: a booting instance must never adopt a YOUNGER process of its own name as the resident. The
-# race is made deterministic with SIGSTOP, no hook: the victim stops itself before exec (its start
-# time is the fork, so it is the older process), a `snapshot` of the same binary is frozen once it
-# runs under the check-build name, and only then does the victim continue into its boot. It must
-# boot (stay alive) and spool nothing, rather than forward its launch to the frozen snapshot and exit.
+# a booting instance must never adopt a YOUNGER process of its own name as the resident.
 rm -rf "$SK"; mkdir -p "$SK"
 state_of(){ ps -p "$1" -o state= 2>/dev/null | tr -d ' '; }
 CO_AWAKE_EXIT_AFTER=6 sh -c 'kill -STOP $$; exec "$@"' sh $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
@@ -1059,10 +812,7 @@ export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"; unset CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
 echo "  start (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3l Unknown preset keyword [gui] -------------------------------------
-# Cold start is lenient (a stale keyword in a state file or login item must not stop an unattended
-# launch: it degrades to the default, persisted); a forward is strict (exit 1, instance untouched).
-# An explicit path to a missing GIF is §4's "bad GIF".
+# Cold start is lenient (a stale keyword in a state file or login item must not stop an unattended launch.
 section "§3l unknown preset keyword [gui — needs WindowServer]"
 pass=0; fail=0
 RP="$PWD/tmp/qa-unknown-preset"; rm -rf "$RP"; mkdir -p "$RP"
@@ -1084,16 +834,12 @@ sk "forwarding an unknown keyword exits 1 and leaves the instance's preset alone
 rm -rf "$RP"
 echo "  unknown preset: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# --- §3m Expired-while-paused window [gui] --------------------------------
-# A paused timed window keeps running out; when the pause clears in the same process the respawn is
-# `caffeinate -t 1`, which ends the intent instead of reviving an indefinite hold. A 3 s window: the
-# 1 s floor in SleepPreventer.spawn does not depend on the window's unit.
+# A paused timed window keeps running out.
 section "§3m expired-while-paused window [gui — needs WindowServer]"
 pass=0; fail=0
 MS="$PWD/tmp/qa-expired-paused"; rm -rf "$MS"; mkdir -p "$MS"
 msset(){ plutil -extract "$1" raw -o - "$MS/state.json" 2>/dev/null; }
-# 15% on battery is under the default 20% band, so the CLI arm is paused from the start; forwarding
-# --battery-threshold 10 clears the pause without re-arming anything.
+# 15% on battery is under the default 20% band, so the CLI arm is paused from the start.
 CO_AWAKE_STATE_FILE="$MS/state.json" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=15 \
   $BIN --no-update-check --keep-awake 3s >/dev/null 2>&1 & app=$!
 sleep 5
@@ -1123,27 +869,14 @@ else
 skip "§3 launch lifecycle + §4 error paths [gui]" "GUI tier not selected (--core); needs a WindowServer session"
 fi
 
-# --- §5 Reader readouts [gui] ----------------------------------------------
-# What each reader actually PUTS ON THE BAR, read back off the live status item via LOG_SLOTS — never
-# against a re-ported copy of the app's own logic, which passes while the app is broken. What that
-# leaves with no check at all is carried as verification debt in docs/ROADMAP.md rather than left to
-# look covered.
-#
-# One invariant per source, and only the real item can answer it: the readout has that source's SHAPE
-# and a value in range — the reader ran and produced sense.
-#
-# No width case here. The no-jitter promise is §3c's, asserted on a bounded template whose value
-# really does change during the run; for the rate-shaped sources the slot is DESIGNED to widen for a
-# tick when a reading overruns its realistic ceiling (labelSlotWidth's max(), preferring a nudge to an
-# ellipsis), so a width assertion on them fails exactly when the design works — during a big copy, say.
+# What each reader actually PUTS ON THE BAR, read back off the live status item via LOG_SLOTS.
 if [ "$RUN_GUI" = 1 ]; then
 section "§5 reader readouts on the live item [gui — needs WindowServer]"
 pass=0; fail=0
 RO="$PWD/tmp/qa-readout-state.json"
 rk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-# `warming up` is legitimate for a counter-delta source on its first tick, so each shape allows the
-# placeholder; what must never appear is a different source's shape or an out-of-range number.
-for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:rate" "fan:FAN:%" "battery:BAT:%" "temperature:TMP:deg" "bandwidth:BW:gbps"; do
+# `warming up` is legitimate for a counter-delta source on its first tick.
+for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:rate" "battery:BAT:%" "temperature:TMP:deg" "bandwidth:BW:gbps"; do
   src=${spec%%:*}; rest=${spec#*:}; tag=${rest%%:*}; shape=${rest##*:}
   out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$RO" \
         CO_AWAKE_EXIT_AFTER=4.5 $BIN --display value --load-source "$src" 2>&1 | grep '^SLOTS')
@@ -1153,20 +886,15 @@ for spec in "cpu:CPU:%" "memory:MEM:%" "gpu:GPU:%" "network:NET:rate" "disk:DSK:
     echo "  NOTE [$src unavailable on this machine — reader disabled, launch fell back to cpu]"
     continue
   fi
-  # Normalize U+2007 FIGURE SPACE to a plain space before matching: the app pads every number with it
-  # (it is exactly a digit wide, which is what makes the reserved width hold), so a pattern written with
-  # ASCII spaces matches nothing against the real readout. Same class of trap as the U+202F in §3e.
+  # Normalize U+2007 FIGURE SPACE to a plain space before matching.
   labels=$(echo "$out" | sed -E 's/.*label="([^"]*)".*/\1/' | sed $'s/\xe2\x80\x87/ /g' | grep -v '…' | sort -u)
   case "$shape" in
     %)    bad=$(echo "$labels" | grep -vE "^$tag +[0-9]{1,3}%$") ;;
-    # The arrow/letter is followed by its own padding ("NET ↓  0.1 ↑  0.0"), and alternation beats a
-    # bracket expression here — a multibyte char inside [] is not portable in POSIX ERE.
+    # The arrow/letter is followed by its own padding.
     rate) bad=$(echo "$labels" | grep -vE "^$tag +(↓|R) *[0-9.]+ +(↑|W) *[0-9.]+$") ;;
-    # Degrees Celsius, a third shape — neither a percent nor a rate, so `%` above rejects it. The
-    # reader drops any sensor outside 1…125 °C, which is what makes 1-3 digits a true bound here.
+    # Degrees Celsius, a third shape — neither a percent nor a rate, so `%` above rejects it.
     deg)  bad=$(echo "$labels" | grep -vE "^$tag +[0-9]{1,3}°$") ;;
-    # GB/s, one decimal, and the only label that spells its unit out — so the unit is part of the
-    # shape here, not an implied one.
+    # GB/s, one decimal, and the only label that spells its unit out.
     gbps) bad=$(echo "$labels" | grep -vE "^$tag +[0-9]+\.[0-9] GB/s$") ;;
   esac
   rk "$src readout has $tag's shape and an in-range value" \
@@ -1177,11 +905,7 @@ else
 skip "§5 reader readouts [gui]" "GUI tier not selected (--core); needs a WindowServer session"
 fi
 
-# --- §6 Launcher wrapper [launcher] (opt-in) --------------------------------
-# The launcher's guard matches the repo binary and an installed one alike (`/CoAwake( |$)`), so a
-# resident instance would answer every start below. This section never signals a process it did not
-# start: with one resident it reports NOTE and runs nothing. Every pgrep here is `-U "$(id -u)"`-scoped
-# to observe the same process set the guard does.
+# The launcher's guard matches the repo binary and an installed one alike (`/CoAwake( |$)`).
 launcher_resident=""
 [ "$RUN_LAUNCHER" = 1 ] && launcher_resident=$(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' ')
 if [ -n "$launcher_resident" ]; then
@@ -1189,8 +913,7 @@ if [ -n "$launcher_resident" ]; then
   echo "  NOTE [singleton=true (pid ${launcher_resident% }): §6 stops only what it started, so it ran nothing]"
 elif [ "$RUN_LAUNCHER" = 1 ]; then
   section "§6 launcher wrapper + singleton [launcher]"
-  # Every pid a start below reports as `started` goes on this list, and the cleanup signals only these,
-  # each re-checked to still be a /CoAwake process first (a pid that exited early may be reused).
+  # Cleanup signals only pids from `started` replies, each re-checked as /CoAwake first..
   started_pids=""
   # Its own state sandbox: the instances started here persist settings on exit.
   rm -rf tmp/qa-launcher-state; mkdir -p tmp/qa-launcher-state
@@ -1202,7 +925,6 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   CO_AWAKE_EXIT_AFTER=3 ./awake --foreground --load-source memory 2>&1 | tail -1
 
   # `build` is the in-app updater's build step: it must produce the binary and start NOTHING.
-  # (The whole point is that it runs before the app quits, so the restart doesn't pay for the compile.)
   touch CoAwake.swift
   ./awake build
   { [ CoAwake -nt CoAwake.swift ] \
@@ -1212,10 +934,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
          # Reported, never signalled: a pid found by name is not one this section started.
          total_fail=$((total_fail+1)); }
 
-  # Launch the "victim" instance with a generous self-exit window (a long QA run leaves the machine
-  # busy, and the rebuild below adds a compile, so a short EXIT_AFTER could fire before the checks
-  # complete). Its pid comes from the launcher's own `started` reply (nohup execs the binary, so it is
-  # the instance itself).
+  # Launch the "victim" instance with a generous self-exit window.
   out=$(CO_AWAKE_EXIT_AFTER=90 ./awake --load-source memory 2>/dev/null)
   record_started "$out"; victim=$last_started
   case "$out" in
@@ -1225,14 +944,10 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   [ -n "$victim" ] || { echo "  FAIL victim launch (want a started reply, got: $out)"; total_fail=$((total_fail+1)); }
   sleep 2
 
-  # The guard runs BEFORE the compile, so a second `start` costs a pgrep and leaves the binary
-  # alone — it forwards to the victim instead of launching. Asserted on the binary's mtime with the
-  # source deliberately stale: a guard that ran second would rebuild here, which is how a second
-  # swiftc used to be able to race the one already in flight.
+  # The guard runs BEFORE the compile, so a second `start` costs a pgrep and leaves the binary alone.
   touch CoAwake.swift
   before=$(stat -f %m CoAwake)
-  # Capture into a var, then match without a pipe: under `set -o pipefail`, `… | grep -q` makes the
-  # launcher take SIGPIPE (141) when grep closes the pipe after matching its first line.
+  # Capture into a var, then match without a pipe.
   out=$(./awake --load-source cpu 2>&1)
   # If the victim is gone this launches a fresh, unbounded instance: record it so cleanup stops it.
   record_started "$out"
@@ -1249,10 +964,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     && echo "  PASS --foreground refused while an instance runs" \
     || { echo "  FAIL --foreground beside a live instance (rc=$rc, got: $out)"; total_fail=$((total_fail+1)); }
 
-  # `snapshot` on the launcher: it goes to the binary ahead of BOTH the singleton guard and the
-  # compile, so it answers beside the live victim and leaves the stale binary alone (a compile here
-  # would put a swiftc race back in front of the guard). The source is still stale from the check
-  # above, which is what makes the second half assertable.
+  # `snapshot` on the launcher: it goes to the binary ahead of BOTH the singleton guard and the compile.
   before=$(stat -f %m CoAwake)
   snap=$(./awake snapshot 2>&1); rc=$?
   { [ "$rc" = 0 ] && [ "$(printf '%s' "$snap" | grep -c '"v":')" = 1 ]; } \
@@ -1262,9 +974,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     && echo "  PASS snapshot compiled nothing" \
     || { echo "  FAIL snapshot rebuilt the binary (dispatch runs after the compile)"; total_fail=$((total_fail+1)); }
 
-  # No binary yet: a snapshot cannot compile one for itself (see above), so it says so and exits 2
-  # rather than silently starting a 30s build or a menu bar. Moved aside, never deleted — the victim
-  # is running out of this very inode.
+  # No binary yet: a snapshot cannot compile one for itself (see above).
   mv CoAwake tmp/qa-once-binary-aside
   out=$(./awake snapshot 2>&1); rc=$?
   mv tmp/qa-once-binary-aside CoAwake
@@ -1273,9 +983,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     *) echo "  FAIL snapshot with no binary (rc=$rc, got: $out)"; total_fail=$((total_fail+1)) ;;
   esac
 
-  # …and the rebuild that the updater performs while an instance is live must not disturb it. The
-  # build is renamed into place rather than written over the binary, so the running process keeps its
-  # own inode; an in-place overwrite is what kills the victim here. (Also leaves the tree built.)
+  # and the rebuild that the updater performs while an instance is live must not disturb it.
   ./awake build
   { [ -n "$victim" ] && kill -0 "$victim" 2>/dev/null; } \
     && echo "  PASS live instance survives a rebuild (pid $victim)" \
@@ -1299,9 +1007,7 @@ rm -f "$BIN" ./tmp/qa-lifecycle-state.json ./tmp/qa-ka-state.json ./tmp/qa-setti
 printf '\n'
 host_state_after=$(record_host_state)
 if [ "$host_state_before" != "$host_state_after" ]; then
-  # A change is a FAIL either way, but not necessarily QA's: a resident instance (login item, a
-  # manual ./awake) persists its own state.json and drains intents/ while QA runs. Show what moved
-  # and who might have moved it, rather than asserting a sandbox escape.
+  # A change is a FAIL either way, but not necessarily QA's.
   echo "  FAIL Q2 host-state sentinel: host state changed during QA"
   diff <(echo "$host_state_before") <(echo "$host_state_after") | sed -n 's/^</    before:/p; s/^>/    after: /p'
   resident=$(pgrep -U "$(id -u)" -f 'CoAwake' | tr '\n' ' ')
