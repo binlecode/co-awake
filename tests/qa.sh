@@ -61,11 +61,13 @@ done
 mkdir -p tmp                 # tmp/ is gitignored; a fresh checkout (CI) won't have it
 mkdir -p tmp/qa-default-state
 rm -rf tmp/qa-default-state/*
-# The run-wide sandbox: every launch writes here unless a case points somewhere narrower. A case that
-# changes either variable restores it from these, never unsets it (an unset reaches the real files).
+# The run-wide sandbox: every launch writes here unless a case points somewhere narrower. A section
+# that exports a narrower value restores it from QA_DEFAULT_STATE / QA_DEFAULT_LOG when it ends, never
+# unsets it (an unset reaches the real files, which the Q2 sentinel below watches).
 QA_DEFAULT_STATE="$PWD/tmp/qa-default-state/state.json"
+QA_DEFAULT_LOG="$PWD/tmp/qa-default-state/co-awake.log"
 export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"
-export CO_AWAKE_LOG_FILE="$PWD/tmp/qa-default-state/co-awake.log"
+export CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
 BIN=./tmp/awake-check
 GIF="$PWD/gifs/totoro.gif"
 total_fail=0
@@ -81,6 +83,9 @@ record_host_state() {
       echo "$d:absent"
     fi
   done
+  # The detached-launch log is the other real file a sandbox escape writes (awake's default path).
+  host_log="$HOME/Library/Logs/co-awake.log"
+  [ -f "$host_log" ] && echo "log:$(stat -f '%m %z' "$host_log")" || echo "log:absent"
 }
 host_state_before=$(record_host_state)
 section(){ printf '\n=== %s ===\n' "$1"; }
@@ -1588,6 +1593,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     kill -0 "$p" 2>/dev/null \
       && { echo "  FAIL cleanup: started pid $p still alive 5s after SIGTERM"; total_fail=$((total_fail+1)); }
   done
+  export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE" CO_AWAKE_LOG_FILE="$QA_DEFAULT_LOG"
 else
   skip "§6 launcher wrapper [launcher]" "opt-in — re-run with: tests/qa.sh --launcher"
 fi
