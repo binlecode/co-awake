@@ -9,7 +9,7 @@
 | 拍板点 | 拍什么 |
 |---|---|
 | 单向门 PLAN | `docs/PLAN-<topic>.md` 批准，锁定其 SHA 后才写代码。单向门 = CLI 动词/旗标/输出 Schema（`CHANGELOG.md` 顶部 Public API）、`state.json` Schema、5% 电量底线与电量释放语义、遥测无特权边界、对外发布面（cover 页、安装器协议） |
-| 流程变更 | 改 `ADLC.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的**门禁骨架**（档位选择器、`section`/`skip`/PASS·FAIL·NOTE 计数与判定、退出码、清理与宿主态哨兵、§6 的进程安全规则）：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批。新增或修改测试用例本身是普通变更，是否送审按下文审校范围判定 |
+| 流程变更 | 改 `ADLC.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的**门禁骨架**（档位选择器、`section`/`skip`/PASS·FAIL·NOTE 计数与判定、退出码、清理与宿主态哨兵、§6 的进程安全规则）：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批。**removal-only 例外**（全局规则）：按效果只删除或收窄检查、审校或门禁的变更集，只需 Master 批固定变更集，免独立审校；删除被删检查自身的用例仍算 removal-only，放宽豁免算（减少审校），收紧豁免不算（增加审校）；提交说明写明 `removal-only`，Master 批准时确认该归类。新增或修改测试用例本身是普通变更，是否送审按下文审校范围判定 |
 | 对外 / 破坏性动作 | `git push`；`publish-cover` 线上部署；本机 `install.sh --login` 常驻升级 |
 | 审校僵局 | 第 2 轮审校后仍 `BLOCKED` |
 
@@ -17,7 +17,7 @@
 
 **PLAN 准入：** 仅当改动是单向门**且**有多种可行设计时写 `docs/PLAN-<topic>.md`（无 critic 轮，Master 直接批）。机械改动、局部修复、实现细节直接进变更集。完工同一变更集里：裁决吸收入 `docs/ARCHITECTURE.md`（现行态 + why + 重开条件），`git rm` PLAN，销 `docs/ROADMAP.md` 对应 `R<n>` 行。
 
-**独立审校范围（按路径判定）：** 变更集触及以下任一项必须审：`awake`、`install.sh`、`uninstall.sh`、`scripts/`；流程文件（§1 流程变更所列）；`CHANGELOG.md` 顶部 Public API 段；`CoAwake.swift` 中的 `PersistedState`（`state.json` Schema）；对外发布面 `docs/media/cover.html` 与 `.agents/skills/publish-cover/`。其余改动（`CoAwake.swift` 其他部分、`tests/` 用例、`gifs/`、其他 `.agents/skills/`、文档）只跑 §4 门禁，免审，其中触及 `CoAwake.swift` 的变更集必须跑全量 `tests/qa.sh`（core + gui，守护红线 5、6）；流程文件永不豁免。第 1 轮 READY 附带的非阻断发现，其修复按普通变更处理，按本范围决定是否送审。
+**独立审校范围（按路径判定）：** 变更集触及以下任一项必须审：`awake`、`install.sh`、`uninstall.sh`、`scripts/`；流程文件（§1 流程变更所列）；`CHANGELOG.md` 顶部 Public API 段；`CoAwake.swift` 中的 `PersistedState`（`state.json` Schema）；对外发布面 `docs/media/cover.html` 与 `.agents/skills/publish-cover/`。其余改动（`CoAwake.swift` 其他部分、`tests/` 用例、`gifs/`、其他 `.agents/skills/`、文档）只跑 §4 门禁，免审，其中触及 `CoAwake.swift` 的变更集必须跑全量 `tests/qa.sh`（core + gui，守护红线 5、6）；流程文件除 §1 removal-only 例外外永不豁免。第 1 轮 READY 附带的非阻断发现，其修复按普通变更处理，按本范围决定是否送审。
 
 ## 2. 固定对象与工作方式
 
