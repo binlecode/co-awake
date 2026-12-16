@@ -3,7 +3,8 @@
 #
 # When a push to refs/heads/main changes VERSION against the remote's main, refs/tags/v<VERSION> must
 # resolve to the pushed main commit: pushed in this same push, or already on the push destination ($2,
-# pushurl resolved) and not deleted by this same push. Else exit 1. A local `git replace` is not guarded.
+# pushurl resolved) and not deleted by this same push. Else exit 1. Local `git replace` refs are ignored,
+# so a replaced object cannot forge the VERSION being judged.
 # Why: UpdateChecker offers an update only when it sees a newer tag, so an untagged VERSION bump ships
 # nothing to installed copies (v1.19.1).
 #
@@ -11,6 +12,7 @@
 # Release push (ADLC.md § 5):
 #   git push --no-follow-tags --atomic origin <sha>:refs/heads/main refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
 set -u
+export GIT_NO_REPLACE_OBJECTS=1   # judge the objects actually pushed, never a local replacement
 
 remote="${1:-origin}"
 dest="${2:-$remote}"   # the URL git really pushes to; the remote name's fetch url may differ
