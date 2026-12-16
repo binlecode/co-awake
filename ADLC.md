@@ -9,7 +9,7 @@
 | 拍板点 | 拍什么 |
 |---|---|
 | 单向门 PLAN | `docs/PLAN-<topic>.md` 批准，锁定其 SHA 后才写代码。单向门 = CLI 动词/旗标/输出 Schema（`CHANGELOG.md` 顶部 Public API）、`state.json` Schema、5% 电量底线与电量释放语义、遥测无特权边界、对外发布面（cover 页、安装器协议） |
-| 流程变更 | 改 `ADLC.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的**门禁骨架**（档位选择器、`section`/`skip`/PASS·FAIL·NOTE 计数与判定、退出码、清理与宿主态哨兵、§6 的进程安全规则）：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批。新增或修改测试用例本身是普通变更，按下文独立审校即可 |
+| 流程变更 | 改 `ADLC.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的**门禁骨架**（档位选择器、`section`/`skip`/PASS·FAIL·NOTE 计数与判定、退出码、清理与宿主态哨兵、§6 的进程安全规则）：固定变更集经独立审校（按**改前**规则 `git show <base>:ADLC.md`）后由 Master 批。新增或修改测试用例本身是普通变更，是否送审按下文审校范围判定 |
 | 对外 / 破坏性动作 | `git push`；`publish-cover` 线上部署；本机 `install.sh --login` 常驻升级 |
 | 审校僵局 | 第 2 轮审校后仍 `BLOCKED` |
 
@@ -17,7 +17,7 @@
 
 **PLAN 准入：** 仅当改动是单向门**且**有多种可行设计时写 `docs/PLAN-<topic>.md`（无 critic 轮，Master 直接批）。机械改动、局部修复、实现细节直接进变更集。完工同一变更集里：裁决吸收入 `docs/ARCHITECTURE.md`（现行态 + why + 重开条件），`git rm` PLAN，销 `docs/ROADMAP.md` 对应 `R<n>` 行。
 
-**独立审校范围：** 只审三类变更集：单向门（上表所列）、触及 `AGENTS.md` 安全红线 1–3、5–7、10 的改动、流程文件（§1 流程变更所列）。其余代码、测试、技能与文档改动只跑 §4 门禁，免审；流程文件永不豁免。
+**独立审校范围（按路径判定）：** 变更集触及以下任一项必须审：`awake`、`install.sh`、`uninstall.sh`、`scripts/`；流程文件（§1 流程变更所列）；`CHANGELOG.md` 顶部 Public API 段；`CoAwake.swift` 中的 `PersistedState`（`state.json` Schema）。其余改动（`CoAwake.swift` 其他部分、`tests/` 用例、`gifs/`、`.agents/skills/`、文档）只跑 §4 门禁，免审；流程文件永不豁免。第 1 轮 READY 附带的非阻断发现，其修复按普通变更处理，按本范围决定是否送审。
 
 ## 2. 固定对象与工作方式
 
@@ -49,12 +49,12 @@ singleton=true 时 §6 只会 NOTE，记为未取证）。不写 worktree 外任
 
 ## 3. 契约与测试预言机
 
-- **证明手段优先真实二进制：** `tests/qa.sh` 驱动真编译的 `tmp/awake-check-<pid>`，断言可观测副作用（JSON 输出、`state.json`、进程表、`caffeinate` 子进程、`LOG_*` 行）。用例准入与钩子禁区见 `AGENTS.md` 红线 4。
+- **证明手段只有真实二进制：** `tests/qa.sh` 驱动真编译的 `tmp/awake-check-<pid>`，断言可观测副作用（JSON 输出、`state.json`、进程表、`caffeinate` 子进程、`LOG_*` 行）。用例准入与钩子禁区见 `AGENTS.md` 红线 4。
 - **修缺陷带红：** 缺陷修复的用例在 `<base>` 上（或定点改坏被守护的那行，改坏代码永不提交）跑出红日志，与 `<tip>` 的绿日志一并存 `tmp/`；新增行为只需绿日志。拒绝路径（如 ≤5% 释放、launch-only 旗标被拒）须证明被禁动作没发生、应保状态仍在。
 - **`NOTE` 是未答问题，不是 PASS：** 本次改动涉及的用例出 `NOTE` 即阻断发布，换能观测的机器或由人补验并记录。
 - **文档只写现行态**：settled 问题一条 = 现行裁决 · why · 重开条件；变更史只进 `CHANGELOG.md` 与 git。
 
-**审校清单（按危害排序）：** 通用七项 `silent-failure`（回退成看似合理的结果、吞错、判一份交另一份）· `doc-drift`（本次改动使之失真的文档、`AGENTS.md`、技能同变更集修正）· `contract`（与已批 PLAN 及 Public API 一致）· `scope`（每个文件服务目的；`VERSION`/`CHANGELOG.md` 只在发版变更集里动）· `test-rigor`（确切值断言、旧码红日志）· `simplicity`（更简单、优先删除的做法）· `dead-code`（本次留下的孤儿）。本仓必查：`AGENTS.md` 红线 1–10 逐条；无残留 `caffeinate -w <pid>` 泄漏（下列命令）；脚本在 `/bin/bash` 3.2 下可跑。
+**审校清单（按危害排序）：** 通用七项 `silent-failure`（回退成看似合理的结果、吞错、判一份交另一份）· `doc-drift`（本次改动使之失真的文档、`AGENTS.md`、技能同变更集修正）· `contract`（与已批 PLAN 及 Public API 一致）· `scope`（每个文件服务目的；`VERSION`/`CHANGELOG.md` 只在发版变更集里动）· `test-rigor`（确切值断言；缺陷修复附旧码红日志）· `simplicity`（更简单、优先删除的做法）· `dead-code`（本次留下的孤儿）。本仓必查：`AGENTS.md` 红线 1–10 逐条；无残留 `caffeinate -w <pid>` 泄漏（下列命令）；脚本在 `/bin/bash` 3.2 下可跑。
 
 ```bash
 pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | while read -r pid; do
@@ -70,7 +70,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 | `tests/qa.sh --core` | 每个变更集；跑更高档时已含在内，不另跑 | 工作树编出的真二进制：零警告编译、CLI 解析、`snapshot`/`status`/`presets`、`VERSION`↔`--help`↔`CHANGELOG.md`↔cover 模板一致 | 退出码 0 = 全 PASS |
 | `tests/qa.sh`（core + gui） | 触及 GUI/菜单/动画/电量/热压/持久化/状态栏行为，以及每次发版前 | 同上 + 真启动实例；需活跃 WindowServer，全局单份 | 退出码 0 且无涉改动的 `NOTE` |
 | `tests/qa.sh --all` | 改 `awake` 启动器时（§1：只信号自己启动的 PID，singleton=true 则 `NOTE`） | 单例守卫、`build` 原子替换 | 退出码 0 且 §6 无 `NOTE`；`NOTE` 即未取证 |
-| `.githooks/pre-push` | 每次 push，自动 | 推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 须在同一次推送或已在远端，解引用后等于推送的 `main` SHA | 无自动测试；被拒按 §5 失败恢复 |
+| `.githooks/pre-push` | 每次 push，自动 | 推 `refs/heads/main` 且 `VERSION` 相对远端变了 → `refs/tags/v<VERSION>` 须在同一次推送（且未被同一次推送删除）或已在真实推送目标（钩子第 2 参数，`pushurl` 生效），解引用后等于推送的 `main` SHA；不防本地 `git replace` 伪造 VERSION | 无自动测试；被拒按 §5 失败恢复 |
 | GitHub Actions `ci.yml` | 手动 `workflow_dispatch`（自动触发已关，省 macOS 配额） | 只跑 core | 不作本地门禁的替代 |
 
 **钩子激活（每个 clone 一次，Master 批准后在主仓执行）：** `git config core.hooksPath .githooks`。`--no-verify` 是 Master 显式越权，不是常规路径。

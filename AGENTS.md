@@ -17,7 +17,7 @@ Shared guidance for Claude Code and coding agents working in this repository.
 1. 🔴 **单文件无包架构（Unbundled Swift）**：业务逻辑集中于 `CoAwake.swift`，零外部依赖，由 `swiftc -O -strict-concurrency=complete` 编译；绝不引入 Xcode 项目、SwiftPM (`Package.swift`) 或 CocoaPods。类均标注 `@MainActor`，构建保持零警告。
 2. 🔴 **原子重命名编译（Atomic Rename）**：启动器 `build` 必须先编译至临时路径再通过 `mv`（`rename(2)`）原子替换目标二进制；严禁原地覆盖 Mach-O 文件，否则破坏运行中进程的内存分页导致当场崩溃。
 3. 🔴 **单例分流与探测（Singleton Guard）**：`start` 路径的单例探测（`pgrep -U "$(id -u)"`）必须严格在 `compile_if_stale` 之前执行；`build` 与只读查询（`snapshot`/`status`/`presets`/`--help`）按 `docs/ARCHITECTURE.md` §2 直接分流，不参与单例互斥。
-4. 🔴 **一用例一契约（One Contract per Test）**：`tests/qa.sh` 是唯一测试套件；每个用例守护一条具名契约（Public API 或本节红线），说不出守护哪条契约的用例删除；能低成本驱动真实二进制时优先真实二进制。测试钩子只用无侵入环境变量（详见 `docs/ARCHITECTURE.md` §11.3）：
+4. 🔴 **真实二进制、一用例一契约（Real Binary, One Contract per Test）**：`tests/qa.sh` 是唯一测试套件，必须驱动真实二进制检验副作用；严禁在测试中复制业务代码类型或以替身（fake）代替被测行为，替身用例一律删除（持有真实系统资源的外部夹具如 `tests/hold-assertion.swift` 不算替身）；每个用例守护一条具名契约（Public API 或本节红线），说不出守护哪条契约的用例删除。测试钩子只用无侵入环境变量（详见 `docs/ARCHITECTURE.md` §11.3）：
    - `FORCE_THERMAL` 仅供显示层，**严禁回流自限流与功耗判定**；
    - `LOG_*` 只允许读取并打印，**严禁回写被测状态**；
    - 手动 GUI 验证必须指定独立 `CO_AWAKE_STATE_FILE`，严禁污染真实用户配置。

@@ -2,7 +2,8 @@
 # pre-push — a release push must carry its tag.
 #
 # When a push to refs/heads/main changes VERSION against the remote's main, refs/tags/v<VERSION> must
-# resolve to the pushed main commit: pushed in this same push, or already on the remote. Else exit 1.
+# resolve to the pushed main commit: pushed in this same push, or already on the push destination ($2,
+# pushurl resolved) and not deleted by this same push. Else exit 1. A local `git replace` is not guarded.
 # Why: UpdateChecker offers an update only when it sees a newer tag, so an untagged VERSION bump ships
 # nothing to installed copies (v1.19.1).
 #
@@ -12,6 +13,7 @@
 set -u
 
 remote="${1:-origin}"
+dest="${2:-$remote}"   # the URL git really pushes to; the remote name's fetch url may differ
 zero=0000000000000000000000000000000000000000
 lines=$(cat)
 
@@ -29,15 +31,17 @@ while read -r lref lsha rref rsha; do
   fi
   tag="v$new"
   want=$(git rev-parse "$lsha^{commit}")
+  printf '%s\n' "$lines" | awk -v r="refs/tags/$tag" -v z="$zero" '$3==r && $2==z {f=1} END{exit !f}' \
+    && die "this push releases $new on main ($want) and deletes $tag in the same push; a release tag is never deleted."
   got=$(printf '%s\n' "$lines" | awk -v r="refs/tags/$tag" -v z="$zero" '$3==r && $2!=z {print $2; exit}')
   if [ -n "$got" ]; then
     got=$(git rev-parse -q --verify "$got^{commit}")
   else
-    out=$(git ls-remote --tags "$remote" "refs/tags/$tag" "refs/tags/$tag^{}") \
-      || die "cannot read tags from $remote to check $tag"
+    out=$(git ls-remote --tags "$dest" "refs/tags/$tag" "refs/tags/$tag^{}") \
+      || die "cannot read tags from $dest to check $tag"
     got=$(printf '%s\n' "$out" | awk 'NF{sha=$1} END{print sha}')   # peeled ^{} sorts last
   fi
-  [ -n "$got" ] || die "VERSION is $new on main ($want) but $tag is neither in this push nor on $remote.
+  [ -n "$got" ] || die "VERSION is $new on main ($want) but $tag is neither in this push nor on $dest.
   Push both: git push --no-follow-tags --atomic $remote $want:refs/heads/main refs/tags/$tag:refs/tags/$tag"
   [ "$got" = "$want" ] || die "$tag points at $got, not at the main commit being pushed ($want); never re-cut a published tag."
 done <<EOF
