@@ -510,7 +510,7 @@ private enum Tuning {
     // an explicit "I know, do it anyway" and is honored (keepAwakeOverriddenKinds) — otherwise arming
     // was a silent no-op, the bug this exists to fix. But an override is not a licence to drain to a
     // hard power-off, so it stops being honored here and keep-awake releases regardless of intent.
-    // NOT user-configurable, and tested before the low band (see keepAwakeSuspension): the README's
+    // NOT user-configurable, and tested before the low band (see activeKeepAwakeSuspensions): the README's
     // "below 5% the Mac sleeps regardless" guarantee has to stay literally true whatever the user
     // sets the release threshold to.
     static let batteryCriticalThreshold: Double = 0.05
@@ -4237,7 +4237,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var keepAwakePauseLowPowerItem: NSMenuItem!
     private var keepAwakeExternalDisplayItem: NSMenuItem!
     // The charge fraction at or below which keep-awake releases on battery — the live sleep policy,
-    // read by keepAwakeSuspension. Starts at Tuning.batteryLowThresholdDefault; the CLI/env and the
+    // read by activeKeepAwakeSuspensions. Starts at Tuning.batteryLowThresholdDefault; the CLI/env and the
     // state file relocate it at launch (applyLaunchBatteryThresholdState), and a later step adds the
     // menu — always through Tuning.clampedBatteryThreshold, since none of those entry points is
     // trusted. Tuning.batteryThresholdOff (0) means "never release on charge
@@ -7341,7 +7341,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Returns the charge figure and power state, not a low/not-low verdict: the thresholds are applied
-    // in keepAwakeSuspension (one place), and the paused menu row needs the number to display.
+    // in activeKeepAwakeSuspensions (one place), and the paused menu row needs the number to display.
     // `nil` = no battery (desktop) or an unreadable power source → battery never suspends keep-awake.
     private static func evaluateBatteryState() -> (onBattery: Bool, percent: Double)? {
         if let forced = BatteryLoadMonitor.forcedState { return forced }

@@ -152,7 +152,7 @@
 
 #### 关键交互点：
 - **Agent 不用 Keep Awake**：Keep Awake 是给人的控件，会写入 `state.json` 持久化意图、受电量阈值约束；Agent 的任务需要的是「任务活多久就持有多久」，`caffeinate -w` 原生就是这个语义，而且不需要 co-awake 在运行。
-- **`-i` 的已知局限**：`-i` 只阻止「空闲系统睡眠」，不阻止屏幕熄灭。本应用自己的 Keep Awake 用 `-di`，原因是在新版 macOS 上屏幕睡下去后系统可能跟着睡（见 ARCHITECTURE §7.1）；菜单也会把只有 `-i` 的持有显示为 `Idle sleep held, display is not — the Mac may still sleep`。如果任务必须跑完、且能接受屏幕常亮，用 `caffeinate -di -w <pid>`。
+- **`-i` 的已知局限**：`-i` 只阻止「空闲系统睡眠」，不阻止屏幕熄灭。本应用自己的 Keep Awake 默认用 `-di`（可在 `Keep Awake For ▸ Allow Display Sleep` 或 `--allow-display-sleep on` 下按需切为 `-i`），原因是在新版 macOS 上屏幕睡下去后系统可能跟着睡（见 ARCHITECTURE §7.1）；菜单也会把其他进程只持 `-i` 的持有显示为 `Idle sleep held, display is not — the Mac may still sleep`。如果任务必须跑完、且能接受屏幕常亮，用 `caffeinate -di -w <pid>`。
 - **想在状态栏上看到任务绑定的持有**：`long-job.sh & awake --keep-awake-pid $!`，或菜单 `Keep Awake For ▸ Until a process exits…` 输入 PID 或进程名（如 `claude`，取你名下最新的同名进程）。这条路受电量保护约束，且不会在重启后恢复（PID 会被复用）。
 - **合盖睡眠挡不住**：电池供电下合盖，任何无特权方式都无法阻止睡眠；需要合盖运行请接电源 + 外接显示器（苹果标准合盖模式）。
 
