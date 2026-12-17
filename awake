@@ -48,7 +48,7 @@ exec_binary() {
   CO_AWAKE_BIN_NAME="$APP_CMD_NAME" exec "$swift_bin" "$@"
 }
 
-# Compiles CoAwake.swift to the sibling binary when the source is newer (or the binary is
+# Compiles CoAwake.swift to build/CoAwake when the source is newer (or the binary is
 # missing). Returns 0 when the binary is current — already, or after a successful build — and 1 when
 # swiftc or codesign failed; every caller then stops with exit 1.
 #

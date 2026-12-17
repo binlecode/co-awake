@@ -3844,7 +3844,7 @@ private enum PresetRegistry {
     }
 
     // Resolve the resource base directory (which holds `gifs/`). Prefer the running executable's own
-    // directory: the compiled `CoAwake` binary sits next to `gifs/`, and the executable path is
+    // directory or its parent (the compiled binary is `build/CoAwake`, so `gifs/` is one level up), and the executable path is
     // absolute and independent of both the current working directory and the path passed to the
     // compiler. `#filePath` (the source path baked in at compile time) is only correct when the binary
     // is run from the right CWD *and* was compiled with an absolute path, which is exactly how a

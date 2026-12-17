@@ -846,10 +846,10 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   esac
 
   # A root CoAwake left by a pre-4.2 install is deleted by build, so a stale login item fails loudly.
-  cp build/CoAwake CoAwake; touch CoAwake.swift; ./awake build
+  cp build/CoAwake CoAwake; ./awake build
   [ ! -e CoAwake ] && [ -x build/CoAwake ] \
     && echo "  PASS build deletes a leftover root CoAwake" \
-    || { echo "  FAIL build left a root CoAwake behind"; total_fail=$((total_fail+1)); }
+    || { echo "  FAIL build left a root CoAwake behind"; rm -f CoAwake; total_fail=$((total_fail+1)); }
   # and the rebuild that the updater performs while an instance is live must not disturb it.
   ./awake build
   { [ -n "$victim" ] && kill -0 "$victim" 2>/dev/null; } \
