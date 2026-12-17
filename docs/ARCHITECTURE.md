@@ -9,7 +9,7 @@
 ## 0. Document Routing
 
 This file is the as-built design: what the code is, why, and the reopen condition for each declined
-proposal. Doc kinds and their lifecycle follow `~/.agents/docs/ARCH-doc-taxonomy.md`: usage is
+proposal. Doc kinds and their lifecycle follow `~/workspace_genai/co-base/docs/ARCH-doc-taxonomy.md`: usage is
 `docs/RUNBOOK-user-manual.md`, open work `docs/ROADMAP.md`, the lifecycle `ADLC.md`, history
 `CHANGELOG.md`.
 
