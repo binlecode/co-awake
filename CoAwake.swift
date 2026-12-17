@@ -947,8 +947,10 @@ private enum ProcessProbe {
     // Scoped to the calling user's own processes (KERN_PROC_UID), matching the launcher's singleton
     // guard: the menu bar is per-session, and another user's pid is one this user can't see or kill.
     // Both the full name and p_comm are matched, so a name typed as the truncated form still lands.
-    static func newestMatch(_ needle: String) -> (pid: pid_t, name: String)? {
-        guard let entries = ownProcesses() else { return nil }
+    // Throws when the process table cannot be read, so `status` never reports "not running" for
+    // "could not tell" (R40).
+    static func newestMatch(_ needle: String) throws -> (pid: pid_t, name: String)? {
+        guard let entries = ownProcesses() else { throw ProcessListUnreadable() }
         return bestMatch(needle, in: entries, newest: true)
     }
 
@@ -1600,14 +1602,14 @@ private enum StateStore {
 // neither. Hand-rolled JSON for the same reasons as TelemetrySnapshot.jsonLine — fixed key order, and
 // an absent key rather than a null for something there is no answer to.
 private enum StatusReport {
-    static var jsonLine: String {
+    static func jsonLine() throws -> String {
         // The needle is our OWN executable name, not a hardcoded literal: the question is
         // whether a second copy of THIS binary is up, which is also what lets a test build answer for
         // the instances a test started rather than for the one installed on the machine. newestMatch
         // already scopes to this uid (like the launcher's singleton guard) and skips our own pid.
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
-        guard let instance = ProcessProbe.newestMatch(ownName) else { return "{\"running\":false}\n" }
+        guard let instance = try ProcessProbe.newestMatch(ownName) else { return "{\"running\":false}\n" }
 
         var fields = ["\"running\":true", "\"pid\":\(instance.pid)"]
         // Reported only alongside a live instance, and deliberately after the probe: the state file is
@@ -6667,7 +6669,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             armKeepAwake(boundTo: pid)
             return
         }
-        guard let match = ProcessProbe.newestMatch(input) else {
+        guard let match = try? ProcessProbe.newestMatch(input) else {
             showRuntimeError("No running process matches \u{201C}\(input)\u{201D}. Enter part of the process name, or its pid.")
             return
         }
@@ -7538,10 +7540,15 @@ case .snapshot:
     exit(0)
 case .status:
     // Same headless shape as `snapshot`, and read-only on top of it: no NSApplication, no readers, no
-    // state write. "Nothing resident" is an answer, not a failure, so this path exits 0 either way —
-    // exit 1 is reserved for not having answered at all (the usage error in parse()).
-    FileHandle.standardOutput.write(Data(StatusReport.jsonLine.utf8))
-    exit(0)
+    // state write. "Nothing resident" is an answer, not a failure, so it exits 0; exit 1 means the
+    // question was not answered (a usage error in parse(), or an unreadable process table here).
+    do {
+        FileHandle.standardOutput.write(Data(try StatusReport.jsonLine().utf8))
+        exit(0)
+    } catch {
+        fputs("co-awake: could not read the process table, so cannot tell whether an instance is running.\n", stderr)
+        exit(1)
+    }
 case .presets:
     guard let line = PresetRegistry.jsonLine(PresetRegistry.load()) else {
         fputs("\(PresetRegistry.load().error ?? "Could not encode the preset manifest.")\n", stderr)

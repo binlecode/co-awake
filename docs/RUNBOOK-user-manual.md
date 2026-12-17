@@ -289,7 +289,7 @@
 | 命令 | 做什么 | 输出 / 退出码 |
 |---|---|---|
 | `awake snapshot` | 整机读数，物理单位；不建 GUI、不写盘、不编译；必须是唯一参数 | 一行 JSON · `0` 已输出（即使部分缺键）· `1` 用法错误 · `2` 尚未编译（先跑 `awake build`） |
-| `awake status` | 有没有常驻实例、是否正在持有 Keep Awake | `{"running":false}` 也是 exit 0；`keep_awake` 仅在实例运行时出现；`remaining_s` 仅定时窗口有 |
+| `awake status` | 有没有常驻实例、是否正在持有 Keep Awake | `{"running":false}` 也是 exit 0；读不到进程表则 exit 1、不输出 JSON（不会把“不知道”报成没运行）；`keep_awake` 仅在实例运行时出现；`remaining_s` 仅定时窗口有 |
 | `awake presets` | 内置预设 key、标题与默认值（读自 `gifs/presets.json`） | 一行 JSON |
 | `awake [start] [旗标]` | 启动到状态栏；已有实例则 exit 1、什么都不改 | `{"action":"started","pid":N,"log":"<路径>"}` · `1` 已有实例或用法错误 |
 | `awake build` | 源码比二进制新时才编译（原子替换），不启动；实例运行中也安全 | — |

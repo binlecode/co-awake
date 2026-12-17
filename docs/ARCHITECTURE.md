@@ -766,7 +766,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Output | Exactly one line on stdout, a JSON object, newline-terminated. `{"running":false}`, or `{"running":true,"pid":1598,"keep_awake":{"active":true,"remaining_s":3540}}` |
 | Absent keys | `keep_awake` appears only with a live instance; `remaining_s` only for a timed window. Never a `null`, never a `0` standing in for "no hold" — the same rule as the snapshot schema |
 | Side effects | None. No `NSApplication`, no reader, no `caffeinate`, no update check, no compile, and the state file is opened read-only |
-| Exit | `0` the question was answered, **including when nothing is resident** · `1` usage error (stderr, stdout empty). Exit codes say whether it answered, never what the answer was |
+| Exit | `0` the question was answered, **including when nothing is resident** · `1` usage error, or the process table could not be read (stderr, stdout empty: "could not tell" is never reported as `running:false`). Exit codes say whether it answered, never what the answer was |
 
 **Why the hold is reported only beside a live instance.** `keepAwake.enabled` is intent and survives the process that wrote it (§ 8.2), so with nobody up the state file describes the last session. Publishing it then would be a claim about a hold nothing is holding, which is why the probe runs first and the file is read only after it finds someone.
 

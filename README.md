@@ -167,7 +167,7 @@ $ awake status
 ```
 
 `snapshot` answers for the machine; this answers for the app. Nothing running is `{"running":false}`
-and still exit 0 (exit 1 only means the question wasn't understood). `keep_awake` reports whether Keep Awake
+and still exit 0 (exit 1 means it could not answer: a usage error, or the process table could not be read). `keep_awake` reports whether Keep Awake
 was armed (user intent; `remaining_s` for a timed window). Read-only. Details: [ARCHITECTURE § 8.3](docs/ARCHITECTURE.md#83-the-status-query).
 
 ## Keep Awake
