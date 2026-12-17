@@ -1439,7 +1439,7 @@ private struct Config {
         let text = """
         co-awake \(AppInfo.version) — menu-bar load monitor. Commands print one JSON line; the menu is for people.
 
-        Usage: \(bin) [start] [settings] [launch-only]
+        Usage: \(bin) [start] [settings] [launch options]
                \(bin) status | snapshot | presets | build
 
         Commands:
@@ -3800,8 +3800,8 @@ private enum GifFrames {
 }
 
 // gifs/presets.json, the externalized source of truth for every built-in preset: the Swift code holds
-// no hardcoded preset list. Read by three callers that must agree on it — the GUI's registry, the
-// `presets` command, and the forward path's `--preset` check — so there is one loader, not three.
+// no hardcoded preset list. Read by two callers that must agree on it — the GUI's registry and the
+// `presets` command — so there is one loader, not two.
 // `file` in the manifest is a GIF filename relative to the manifest's directory; `Entry.path` is
 // already resolved against it.
 private enum PresetRegistry {

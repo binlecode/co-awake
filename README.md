@@ -27,7 +27,7 @@ Version is single-sourced in [`VERSION`](VERSION); release history in [`CHANGELO
 | **Read the machine** | Glance at the status bar (runner GIF, trace chart, or live value); click for every reading | `awake snapshot` — one JSON line, physical units, ~0.3 s, writes nothing |
 | **Is the app up, is it holding sleep?** | The track line under the icon, the countdown beside it | `awake status` — one JSON line |
 | **Keep the Mac awake** | ⌥-click the icon, or the menu's first row (`Start Keep Awake` / `Stop Keep Awake`), with durations under `Keep Awake For ▸` — with a battery release point and a hard 5% floor | `caffeinate -i -w <pid>` bound to the job itself; not this app |
-| **Change the look** | `Settings ▸ Display Mode ▸` / `Runner Preset ▸`; click a readout row to make it the driver | `awake --preset … --display … --load-source …` (applied live) |
+| **Change the look** | `Settings ▸ Display Mode ▸` / `Runner Preset ▸`; click a readout row to make it the driver | `awake --preset … --display … --load-source …` (at launch) |
 
 Both tracks share one set of unprivileged readers (`TelemetryCore`: Mach, IOKit, IOReport, SMC). No
 root, no `pmset`, no per-process table, no network except the release-tag check.
@@ -97,10 +97,8 @@ The first argument is a command; leave it out and it means `start`:
 | `awake presets` | The built-in presets (key, title) and the default |
 | `awake build` | Compile if the source is newer, then exit; safe while the app runs |
 
-- **One instance, changed in place.** Settings — `--preset`, `--display`, `--load-source`,
-  `--keep-awake`, `--keep-awake-pid`, `--battery-threshold` — sent to a running instance apply live.
-  Launch-only flags (`--no-update-check`, `--foreground`)
-  are refused while it runs.
+- **One instance.** Flags apply at launch. While an instance runs, `awake` (with or without flags)
+  exits 1 and changes nothing: change settings from the menu, or quit and restart with flags.
 - **Logs.** A detached or login-item launch writes to `~/Library/Logs/co-awake.log` (override with `CO_AWAKE_LOG_FILE`);
   `--foreground` keeps output in your terminal.
 - **Stop.** Menu → `Exit`, or `kill "$(awake status | jq -r .pid)"`.
