@@ -676,31 +676,17 @@ Re-confirming the low-battery override ("hold anyway") stays on the ticked durat
 applied only while a countdown ticks; otherwise `attributedTitle` is cleared so a stale countdown render
 cannot keep winning.
 
-**A paused window keeps running out.** A timed window is a wall-clock deadline: a pause kills the
-`caffeinate` child (`SleepPreventer.kill()` detaches its `terminationHandler` first) but neither stops nor
-extends the deadline, so nothing is left to announce expiry while paused. What happens next depends on
-which way the pause ends:
-
-- **Same process, condition clears** (charge rises, threshold lowered): `updateSleepPrevention()`
-  respawns with `keepAwakeRemainingSeconds` floored at 1 s — `caffeinate -t 1`. It exits about a second
-  later, its `terminationHandler` clears `isEnabled` and persists. An expired window costs at most
-  ~1 s of extra hold, never an indefinite one.
-- **Restart:** `applyLaunchKeepAwakeState()` restores only a deadline still in the future, so an expired
-  window does not come back and nothing is spawned. A finished window must not revive in a new process.
-
-**Known limitation:** between the deadline passing and the condition clearing, within one process, the
-intent still reads on (`Stop Keep Awake · paused`, no countdown) and the menu does not say the window
-has ended. The menu only renders this. Ending the intent at the deadline while paused would need the app
-to own a deadline event of its own during a pause — a change to this section's lifecycle, never to a
-menu refresh function. Reopen when an expired-while-paused intent is observed to mislead a user or an
-agent reading `status`.
+**A window ends at its deadline, paused or not.** A timed window is a wall-clock deadline: a pause kills the
+`caffeinate` child but neither stops nor extends the deadline. While the child runs, its own `-t` releases;
+while it is paused, a one-shot timer at the deadline (`keepAwakeDeadlineReached()`) ends the window through
+the same disposal path (`onWindowExpired`), so the intent, the menu and `status` never show a window past
+its deadline. Whichever fires first clears the window; the other finds nothing to end. A restart restores
+only a deadline still in the future (`applyLaunchKeepAwakeState()`).
 
 **Verification boundary:** the routing of Option-click, plain click and right-click, and the composed
 first-row title, are not machine-testable: injecting a modified click or reading the title needs
-Accessibility (TCC), which no hook in this project requires. They are not verified (§ 13). The
-*same process, condition clears* branch of a paused window is not machine-tested either: within one
-process only the menu can lower the threshold, and `CO_AWAKE_FORCE_BATTERY` is read at launch; the
-restart branch is covered by `tests/qa.sh` §3f.
+Accessibility (TCC), which no hook in this project requires. They are not verified (§ 13). A paused
+window ending at its deadline is covered by `tests/qa.sh` §3f.
 
 ---
 
@@ -898,7 +884,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
 | **Clamshell Sleep** | Unprivileged sleep inhibition | Uses PID-bound `caffeinate -di -w <pid>`; never mutates system-wide NVRAM sleep policy via `pmset` (§ 7.5). |
 | **Menu Layout** | Static slot width reservation | Status items must never resize based on live data values to guarantee zero layout jitter on the menu bar (§ 6.1). WindowServer owns ultimate placement under congestion (§ 6.2). |
 | **Game Loop** | Occlusion stops driver completely | Full occlusion (notch, inactive space, display off) must reduce render CPU utilization to exactly 0.0%. |
-| **State File** | Single-writer centralized save | `persistState()` is the only function permitted to write `state.json`, eliminating partial block overwrites. |
+| **State File** | Single-writer centralized save | `persistState()` is the only code that writes `state.json` (`StateStore` has no write method), eliminating partial block overwrites. |
 | **Headless Paths** | `snapshot`, `status` and `presets` write nothing and hold nothing | Side-effect freedom is what makes them safe beside a live instance and in parallel with themselves; it is also why all three are exempt from the singleton guard and the compile (§ 4.7, § 8.3). `status` reads `state.json` and must never write it — a query cannot be allowed to disturb the instance it asks about. |
 | **Telemetry Core** | Physical units out, no display concepts in | `TelemetryCore` never returns a 0..1 driver value from `snapshot()` and never reads AppKit, Keep Awake or `state.json`, so one set of readers serves both entry paths without either defining the other (§ 4.7). |
 

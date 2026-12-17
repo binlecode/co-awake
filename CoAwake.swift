@@ -948,15 +948,20 @@ private enum ProcessProbe {
     // guard: the menu bar is per-session, and another user's pid is one this user can't see or kill.
     // Both the full name and p_comm are matched, so a name typed as the truncated form still lands.
     static func newestMatch(_ needle: String) -> (pid: pid_t, name: String)? {
-        bestMatch(needle, newest: true)
+        guard let entries = ownProcesses() else { return nil }
+        return bestMatch(needle, in: entries, newest: true)
     }
 
     // The same search with the opposite tie-break, for the instance `start` refuses to stack
     // beside (ResidentInstance.pid). Only candidates that started strictly before `limit` are
     // considered, judged on the same kinfo_proc entry the tie-break reads, so a younger process can
     // never win and no second read can disagree with the first.
-    static func oldestMatch(_ needle: String, startedBefore limit: timeval) -> (pid: pid_t, name: String)? {
-        bestMatch(needle, newest: false, startedBefore: limit)
+    // Throws when the process table cannot be read: for `start`, "unreadable" must never pass as
+    // "nobody resident" (R40).
+    struct ProcessListUnreadable: Error {}
+    static func oldestMatch(_ needle: String, startedBefore limit: timeval) throws -> (pid: pid_t, name: String)? {
+        guard let entries = ownProcesses() else { throw ProcessListUnreadable() }
+        return bestMatch(needle, in: entries, newest: false, startedBefore: limit)
     }
 
     // When `pid` started, from its kinfo_proc; nil if it is gone.
@@ -968,9 +973,8 @@ private enum ProcessProbe {
         return info.kp_proc.p_starttime
     }
 
-    private static func bestMatch(
-        _ needle: String, newest: Bool, startedBefore limit: timeval? = nil
-    ) -> (pid: pid_t, name: String)? {
+    // This user's process table, or nil when it cannot be read. A failed sysctl is not "no processes".
+    private static func ownProcesses() -> ArraySlice<kinfo_proc>? {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(bitPattern: getuid())]
         var size = 0
         guard sysctl(&mib, UInt32(mib.count), nil, &size, nil, 0) == 0, size > 0 else { return nil }
@@ -979,10 +983,15 @@ private enum ProcessProbe {
         // then fills what fits rather than failing.
         var entries = [kinfo_proc](repeating: kinfo_proc(), count: size / stride + 1)
         guard sysctl(&mib, UInt32(mib.count), &entries, &size, nil, 0) == 0 else { return nil }
+        return entries.prefix(size / stride)
+    }
 
+    private static func bestMatch(
+        _ needle: String, in entries: ArraySlice<kinfo_proc>, newest: Bool, startedBefore limit: timeval? = nil
+    ) -> (pid: pid_t, name: String)? {
         let own = getpid()
         var best: (pid: pid_t, name: String, started: timeval)?
-        for entry in entries.prefix(size / stride) {
+        for entry in entries {
             let pid = entry.kp_proc.p_pid
             // Skip dead/zombie processes (SZOMB = 5 in Darwin bsd/sys/proc.h)
             guard pid > 0, pid != own, entry.kp_proc.p_stat != 5, isAlive(pid) else { continue }
@@ -1485,7 +1494,8 @@ private struct Config {
 // because an instance that is itself still booting sees only such younger processes and must not
 // mistake one for a resident and exit (R32).
 //
-// Not knowing our own start time means not knowing who is resident, so it is fatal: guessing
+// Not knowing our own start time, or not being able to read the process table, means not knowing who
+// is resident, so it is fatal: guessing
 // "nobody" could stack a second instance, guessing "somebody" could drop the launch.
 private enum ResidentInstance {
     static func pid() -> pid_t? {
@@ -1495,7 +1505,12 @@ private enum ResidentInstance {
             fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. Nothing was started.\n", stderr)
             exit(1)
         }
-        return ProcessProbe.oldestMatch(ownName, startedBefore: ownStart)?.pid
+        do {
+            return try ProcessProbe.oldestMatch(ownName, startedBefore: ownStart)?.pid
+        } catch {
+            fputs("co-awake: could not read the process table, so cannot tell whether an instance is resident. Nothing was started.\n", stderr)
+            exit(1)
+        }
     }
 }
 
@@ -1577,18 +1592,6 @@ private enum StateStore {
         return try? decoder.decode(PersistedState.self, from: data)
     }
 
-    static func save(_ state: PersistedState) {
-        guard let url = fileURL else { return }
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601      // human-readable, so a wedged value is fixable in an editor
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        guard let data = try? encoder.encode(state) else { return }
-        try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
-        )
-        // Atomic: a crash mid-write leaves the previous file, not a truncated one that fails to decode.
-        try? data.write(to: url, options: .atomic)
-    }
 }
 
 // `status`: the two questions a snapshot structurally cannot answer, because it is stateless and
@@ -4119,9 +4122,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // to mark (it shrinks). `.indefinite` whenever no window is armed.
     private var keepAwakeSelectedDuration: KeepAwakeDuration = .indefinite
     // When the armed window ends, or nil when indefinite. The single source of truth for both the
-    // countdown readout and the `-t` balance a respawn passes. caffeinate performs the release itself,
-    // so nothing polls this for expiry.
+    // countdown readout and the `-t` balance a respawn passes. caffeinate releases while it runs, and
+    // keepAwakeDeadlineTimer ends the window at this instant when a condition has it paused.
     private var keepAwakeDeadline: Date?
+    private var keepAwakeDeadlineTimer: Timer?
     // Tracks whether the info menu is currently open.
     private var isMenuOpen = false
     // 1s ticker that runs when a countdown is active in the menu bar, or while the menu is open
@@ -6499,6 +6503,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         clearKeepAwakeBinding()   // a clock replaces an event: the two windows are exclusive
         keepAwakeSelectedDuration = duration
         keepAwakeDeadline = duration.seconds.map { Date(timeIntervalSinceNow: $0) }
+        syncKeepAwakeDeadlineTimer()
         if !sleepPreventer.isEnabled { sleepPreventer.setEnabled(true) }
         // Picking a duration from the menu is an explicit arm — honor it despite a low battery, which
         // is otherwise the case where arming appears to work and silently does nothing. The launch path
@@ -6526,9 +6531,38 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if effectiveKeepAwakeSuspension?.isOverridable == true { keepAwakeBatteryOverride = true }
     }
 
+    // Ends a timed window at its deadline even while a condition has caffeinate paused, so no window
+    // outlives its deadline in the menu or in `status`. While caffeinate runs, its own `-t` releases at
+    // the same moment; whichever lands first clears the window, and the other finds nothing to end.
+    private func syncKeepAwakeDeadlineTimer() {
+        keepAwakeDeadlineTimer?.invalidate()
+        keepAwakeDeadlineTimer = nil
+        guard let deadline = keepAwakeDeadline else { return }
+        let timer = Timer(
+            fireAt: deadline,
+            interval: 0,
+            target: self,
+            selector: #selector(keepAwakeDeadlineReached),
+            userInfo: nil,
+            repeats: false
+        )
+        keepAwakeDeadlineTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    @objc
+    private func keepAwakeDeadlineReached() {
+        guard sleepPreventer.isEnabled, let deadline = keepAwakeDeadline,
+              deadline.timeIntervalSinceNow <= 0.5 else { return }
+        sleepPreventer.setEnabled(false)
+        sleepPreventer.applyConditions(suspend: true, remaining: nil)   // stops a running child, if any
+        sleepPreventer.onWindowExpired?()   // the same disposal as a caffeinate-ended window
+    }
+
     private func clearKeepAwakeWindow() {
         keepAwakeSelectedDuration = .indefinite
         keepAwakeDeadline = nil
+        syncKeepAwakeDeadlineTimer()
         updateDisplaySlot()
         syncKeepAwakeCountdownTicker()
     }
@@ -6638,8 +6672,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // MARK: - Persistence & launch restore
 
-    // The ONLY writer for state.json, and the reason there is only one: StateStore.save() replaces the
-    // whole file, so a keep-awake-only write would silently drop the settings block (and vice versa).
+    // The ONLY writer for state.json: StateStore has no save of its own, so this is the only code that
+    // can write the file. Why there is only one: the write replaces the whole file, so a keep-awake-only write would silently drop the settings block (and vice versa).
     // Both blocks are therefore composed from live in-memory state on every save — which also means
     // there is no read-modify-write window between the two kinds of caller.
     //
@@ -6648,21 +6682,29 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // runs on every thermal/battery/power notification: those change the RUNNING state, not the intent,
     // and would write to disk for nothing.
     private func persistState() {
-        StateStore.save(
-            PersistedState(
-                version: StateStore.currentVersion,
-                keepAwake: PersistedState.KeepAwake(
-                    deadline: keepAwakeDeadline,
-                    enabled: sleepPreventer.isEnabled
-                ),
-                settings: PersistedState.Settings(
-                    displayMode: displayMode.rawValue,
-                    batteryThreshold: keepAwakeBatteryThreshold,
-                    loadSource: activeLoadSource.key,
-                    preset: activePreset?.key ?? activeGifPath
-                )
+        let state = PersistedState(
+            version: StateStore.currentVersion,
+            keepAwake: PersistedState.KeepAwake(
+                deadline: keepAwakeDeadline,
+                enabled: sleepPreventer.isEnabled
+            ),
+            settings: PersistedState.Settings(
+                displayMode: displayMode.rawValue,
+                batteryThreshold: keepAwakeBatteryThreshold,
+                loadSource: activeLoadSource.key,
+                preset: activePreset?.key ?? activeGifPath
             )
         )
+        guard let url = StateStore.fileURL else { return }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601      // human-readable, so a wedged value is fixable in an editor
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? encoder.encode(state) else { return }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true
+        )
+        // Atomic: a crash mid-write leaves the previous file, not a truncated one that fails to decode.
+        try? data.write(to: url, options: .atomic)
     }
 
     // Launch-time reduce motion.
@@ -6751,6 +6793,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // No row is marked for a resumed window: what comes back is the REMAINDER, not a fresh row.
         keepAwakeSelectedDuration = .seconds(deadline.timeIntervalSinceNow)
         keepAwakeDeadline = deadline
+        syncKeepAwakeDeadlineTimer()
         sleepPreventer.setEnabled(true)
         updateSleepPrevention()
         updateDisplaySlot()
@@ -6758,8 +6801,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // Seconds left in the armed window, or nil when indefinite (→ no `-t` at the spawn site). Floored
-    // at 1s: a window that elapsed while caffeinate was condition-suspended respawns for a moment,
-    // exits on its own, and disengages through the normal expiry path — no separate check needed.
+    // at 1s so a respawn in a window's last moment never passes `-t 0`, which would assert
+    // indefinitely; a window past its deadline is ended by keepAwakeDeadlineReached().
     private var keepAwakeRemainingSeconds: TimeInterval? {
         guard let keepAwakeDeadline else { return nil }
         return max(keepAwakeDeadline.timeIntervalSinceNow, 1)

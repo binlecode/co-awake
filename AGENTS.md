@@ -23,7 +23,7 @@ Shared guidance for Claude Code and coding agents working in this repository.
    - 手动 GUI 验证必须指定独立 `CO_AWAKE_STATE_FILE`，严禁污染真实用户配置。
 5. 🔴 **无特权只读遥测与纯用户态（Unprivileged & Read-Only）**：遥测仅限公开或无特权的 Mach / IOKit / SMC 接口，严禁请求 root，严禁通过 `pmset` 篡改系统全局电源配置；Keep Awake 仅通过绑定自身 PID 的 `caffeinate -di -w <pid>` 实现，保证异常退出时内核自动回收。
 6. 🔴 **5% 硬件电池底线不可逾越**：电量 ≤ 5% 时强制释放 Keep Awake，任何 CLI 参数、状态恢复或菜单操作均严禁绕过此硬底线。
-7. 🔴 **状态持久化单写者模型**：`state.json` 只能由 `persistState()` 统一驱动，禁止在局部 observer 或高频采样循环中自行写盘。
+7. 🔴 **状态持久化单写者模型**：`state.json` 只能由 `persistState()` 统一驱动（代码形态强制：`StateStore` 无写方法，勿重新加回），禁止在局部 observer 或高频采样循环中自行写盘。
 8. 🔴 **动词 CLI 与单一输出契约**：首参只放动词（`start`·`status`·`snapshot`·`presets`·`build`）；输出只有一份 Schema，字段自带物理单位，缺读数一律缺键（不补 0 或 null）；严禁新增兼容别名或双前缀回退。
 9. 🔴 **脚本兼容性**：启动器与周边脚本必须严格保证 `/bin/bash` 3.2 与 macOS 原生 `/bin/zsh` 兼容性。
 10. 🔴 **本机安装只经 GitHub 升级（Release-First）**：严禁从工作区覆盖 `~/.local/share/co-awake`，本地常驻升级与活进程验真见 `ADLC.md` §5。

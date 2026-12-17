@@ -440,6 +440,14 @@ secs=$(echo "$CHILD" | sed -n 's/.*-t \([0-9]*\).*/\1/p')
 [ -n "$secs" ] && [ "$secs" -gt 1700 ] && [ "$secs" -lt 1800 ] \
   && { echo "  PASS [condition-suspend resumes remainder on AC (-t $secs)]"; pass=$((pass+1)); } \
   || { echo "  FAIL [condition-suspend resumes remainder on AC] got '${secs:-none}'"; fail=$((fail+1)); }
+# A paused window ends at its deadline in the same process: intent off, no child, instance alive.
+rm -f "$ST"
+CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=8 $BIN --no-update-check \
+  --keep-awake 3s >/dev/null 2>&1 & app=$!; sleep 5
+alive=$(kill -0 $app 2>/dev/null && echo 1 || echo 0)
+child=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)
+ck "paused window ends at its deadline" '"enabled" : false' "$([ "$alive" = 1 ] && [ -z "$child" ] && cat "$ST")"
+wait $app
 # --keep-awake-pid: a hold ended by an event.
 sleep 600 >/dev/null 2>&1 & TPID=$!
 rm -f "$ST"; arm --keep-awake-pid 999999
