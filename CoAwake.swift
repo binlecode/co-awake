@@ -4110,7 +4110,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
     private var lastValueRenderSignature: ValueRenderSignature?
     // The .value readout as last drawn. The button renders it as an image (.imageOnly), so button.title
-    // is empty; logSlotGeometry reports this instead (qa.sh §3c/§5 read label="..." from LOG_SLOTS).
+    // is empty; logSlotGeometry reports this instead (qa.sh §5 reads label="..." from LOG_SLOTS).
     private var lastValueDisplayText: String = ""
     // "Other Assertions" — one indented, disabled top-level row per holder, directly under
     // machineAwakeItem, in display-first order. Uncapped, so the list is sized to the holders: refresh
