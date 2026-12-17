@@ -48,6 +48,7 @@ Read-only verbs go to the binary first; `build` compiles and stops; `start` runs
 - **Singleton Guard Before Compile:** On the `start` path, `pgrep -U "$(id -u)"` executes strictly before `compile_if_stale`, ensuring that duplicate launch requests never attempt concurrent compilation against the same target binary. A match means `start` exits 1 with no compile (§ 8.4).
 - **Strict Concurrency Safety:** Compiled with Swift 5 `-strict-concurrency=complete`. All UI and state-managing classes are annotated `@MainActor`.
 - **No Fallback:** If `swiftc` or the ad-hoc `codesign` fails, the launcher exits 1 and launches nothing. There is no interpreted fallback, so every running instance is the signed, singleton-guarded binary.
+- **Declined: Homebrew tap / package-manager distribution (`R45`)** — out of scope by KISS (Master ruling 2026-12-17): direct install from Git (`install.sh` + git checkout + in-app `git pull`) is the sole supported install/upgrade path, avoiding read-only Cellar branching in the launcher, a second tap repo, and dual update/login-item surfaces. Reopen only if direct Git install becomes a concrete adoption blocker that justifies maintaining a second distribution channel.
 
 ---
 
