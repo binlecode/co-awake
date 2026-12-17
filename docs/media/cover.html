@@ -930,15 +930,15 @@
     </div>
     <div class="awake">
       <div class="awake-copy">
-        <p>Flip <b>Keep&nbsp;Awake</b> in the menu and the app spawns
+        <p>Flip <b>Keep&nbsp;Awake</b> in the menu (or run <span class="mono">awake toggle</span>) and the app spawns
           <span class="mono">caffeinate -di -w &lt;pid&gt;</span> — both display and idle system sleep are held
-          off while long work runs (an idle-only lock lets modern Macs sleep once the screen naps). The <span class="mono">-w&nbsp;&lt;pid&gt;</span> binds it to
+          off while long work runs (opt into <span class="mono">Allow Display Sleep</span> / <span class="mono">--allow-display-sleep on</span> for <span class="mono">-i</span> only, with the caveat that modern Apple Silicon Macs may still sleep once the display naps). The <span class="mono">-w&nbsp;&lt;pid&gt;</span> binds it to
           the app, so it's <b>reaped the instant the app quits or crashes</b>; no orphaned sleep lock.</p>
         <ul class="awake-list">
-          <li><b>Auto-disengages</b> on low battery (≤20% on battery, or wherever you put it) or
-            serious/critical thermal — then <b>re-engages</b> the moment the condition clears. Below 5%
-            it releases whatever you set: that floor isn't yours to move. Low Power Mode and memory
-            pressure deliberately <i>don't</i> trigger it.</li>
+          <li><b>Auto-disengages</b> on low battery (≤20% on battery, or wherever you put it),
+            serious/critical thermal, or (when opted in) <b>Low Power Mode</b> — then <b>re-engages</b> the moment the condition clears. Below 5%
+            it releases whatever you set: that floor isn't yours to move. Memory
+            pressure deliberately <i>doesn't</i> trigger it.</li>
           <li><b>Or give it a deadline.</b> Pick a window — 30&nbsp;min, 1, 2, 4, 8&nbsp;hours, or a custom
             <span class="mono">hr&nbsp;+&nbsp;min</span> — and the spawn becomes
             <span class="mono">caffeinate -di -t&nbsp;&lt;secs&gt;</span>: it drops the lock and exits <b>on its
@@ -951,7 +951,9 @@
             hidden</b> behind the notch, in overflow, or on another Space.</li>
           <li>The menu's <b>first row is the switch</b> — <span class="mono">Start Keep Awake</span>, or
             <span class="mono">Stop Keep Awake · 29:58 left</span> while it runs — the same toggle as
-            ⌥-click. Durations live under <span class="mono">Keep Awake For</span>, and a hold shows as
+            ⌥-click and <span class="mono">awake toggle</span>. Durations and opt-in policies
+            (<span class="mono">Allow Display Sleep</span>, <span class="mono">Pause in Low Power Mode</span>,
+            <span class="mono">Keep Awake with External Display</span>) live under <span class="mono">Keep Awake For</span>, and a hold shows as
             <a href="#mark">the mark under the icon and on the label</a>.</li>
           <li><b>And it tells you when something <i>else</i> is holding your Mac awake.</b> Right under <span class="mono">Keep Awake For</span>, at the top of the menu,
             the machine-state row answers the real question — <span class="mono">Mac held awake — caffeinate · until
@@ -1043,9 +1045,10 @@
       </div>
     </div>
 
-    <p class="heroBar cap">Display <b>and</b> idle system sleep are held (<span class="mono">-di</span>),
-      unprivileged, OS-reaped. A timed window releases on its own; Low Power Mode and memory pressure are
-      deliberately <b>not</b> disengage triggers.</p>
+    <p class="heroBar cap">Display <b>and</b> idle system sleep are held by default (<span class="mono">-di</span>;
+      opt-in <span class="mono">-i</span> via Allow Display Sleep), unprivileged, OS-reaped. A timed window releases
+      on its own; Low Power Mode pause and external-display auto-arm are opt-in under <span class="mono">Keep Awake For ▸</span>,
+      while memory pressure is deliberately <b>not</b> a disengage trigger.</p>
   </section>
 
   <section id="start">

@@ -507,7 +507,7 @@ private enum Tuning {
     static let batteryLowThresholdDefault: Double = 0.20
 
     // The floor under the override. Arming Keep Awake *while already* below the release threshold is
-    // an explicit "I know, do it anyway" and is honored (keepAwakeBatteryOverride) — otherwise arming
+    // an explicit "I know, do it anyway" and is honored (keepAwakeOverriddenKinds) — otherwise arming
     // was a silent no-op, the bug this exists to fix. But an override is not a licence to drain to a
     // hard power-off, so it stops being honored here and keep-awake releases regardless of intent.
     // NOT user-configurable, and tested before the low band (see keepAwakeSuspension): the README's
@@ -1157,8 +1157,9 @@ private enum KeepAwakeSuspension: Equatable {
     case thermal
 
     // Which overridable policy this suspension belongs to, or nil when non-overridable.
-    // Tracking the kind (not a single boolean) ensures an override granted for low battery never
-    // silently bypasses Low Power Mode if enabled later, and vice versa.
+    // Tracking active overrides as a set of kinds (evaluated against all active suspensions, not
+    // just the first) ensures an override granted for Low Power Mode never shadows a later low
+    // battery crossing (and vice versa).
     var overridableKind: OverridableKind? {
         switch self {
         case .batteryLow: return .batteryLow
@@ -1166,9 +1167,6 @@ private enum KeepAwakeSuspension: Equatable {
         case .batteryCritical, .thermal: return nil
         }
     }
-
-    // Whether an explicit arm-anyway gesture is allowed to ignore this.
-    var isOverridable: Bool { overridableKind != nil }
 
     var reasonText: String {
         switch self {
@@ -4217,12 +4215,11 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // supply it, since reader sampling is active-only and Battery usually isn't the driving source.
     private var batteryState: (onBattery: Bool, percent: Double)?
     private var batteryRunLoopSource: CFRunLoopSource?
-    // An explicit user gesture to keep the Mac awake despite an overridable suspension (low battery
-    // or Low Power Mode). Set only by interactive arm gestures (menu rows, Option-click, `awake toggle`)
-    // — deliberately NOT by --keep-awake, a restored window, or external-display auto-arm, all of which
-    // fire unattended. Stores the overridden kind so a battery-low override never silently bypasses
-    // Low Power Mode if enabled later (and vice versa). Memory-only: never reaches state.json.
-    private var keepAwakeOverriddenKind: KeepAwakeSuspension.OverridableKind?
+    // Explicit user overrides granted for currently active overridable suspensions (low battery
+    // and/or Low Power Mode). Set only by interactive arm gestures (menu rows, Option-click,
+    // `awake toggle`) — never by --keep-awake, a restored window, or external-display auto-arm.
+    // Pruned whenever a condition clears and wiped on the 5% critical floor; memory-only.
+    private var keepAwakeOverriddenKinds: Set<KeepAwakeSuspension.OverridableKind> = []
     // Opt-in Keep Awake policies persisted in PersistedState.Settings (all default false).
     private var keepAwakeAllowDisplaySleep = false
     private var pauseKeepAwakeInLowPowerMode = false
@@ -4231,6 +4228,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // persisted). Any explicit user arm or disarm clears it so unplugging a monitor never drops a
     // manual timed/PID/indefinite hold.
     private var keepAwakeArmedByExternalDisplay = false
+    // Last observed external-display connectivity so NSApplication.didChangeScreenParametersNotification
+    // only acts on real connect/disconnect edges (never re-arming on resolution/Dock/color changes).
+    private var lastExternalDisplayConnected = false
     // SIGUSR1 receiver for `awake toggle`: invokes toggleKeepAwakeQuick() on the main actor.
     private var toggleSignalSource: DispatchSourceSignal?
     private var keepAwakeAllowDisplaySleepItem: NSMenuItem!
@@ -4443,7 +4443,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             self.clearKeepAwakeBinding()
             // The gesture is spent with the window it authorized. Without this, a later arm from a
             // non-gesture path (a restored window) would inherit an override nobody granted it.
-            self.keepAwakeOverriddenKind = nil
+            self.keepAwakeOverriddenKinds.removeAll()
             self.keepAwakeArmedByExternalDisplay = false
             self.refreshKeepAwakeSelectionState()
             self.updateKeepAwakeBar()
@@ -4461,11 +4461,14 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // notification (minutes, at a charge where minutes matter).
         startBatteryMonitoring()
         applyLaunchKeepAwakeState()
-        // Auto-arm on external display if opted in, unless the caller explicitly passed `--keep-awake off`.
+        // Record initial external-display connectivity for edge detection; auto-arm at launch
+        // if opted in, unless the caller explicitly passed `--keep-awake off`.
+        lastExternalDisplayConnected = Self.hasExternalDisplay()
         if case .off = config.keepAwake {
             // Explicit off at launch suppresses initial external-display auto-arm.
-        } else {
-            syncExternalDisplayKeepAwake(persist: false)
+        } else if keepAwakeOnExternalDisplay && lastExternalDisplayConnected && !sleepPreventer.isEnabled {
+            armKeepAwake(with: .indefinite, isUserGesture: false, persist: false)
+            keepAwakeArmedByExternalDisplay = true
         }
         refreshKeepAwakeSelectionState()
         refreshUpdateStatus()
@@ -4502,7 +4505,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             MainActor.assumeIsolated {
                 self?.applySizing()
                 self?.renderCurrentFrame()
-                self?.syncExternalDisplayKeepAwake(persist: true)
+                self?.externalDisplayParametersDidChange()
             }
         }
 
@@ -6589,7 +6592,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if sleepPreventer.isEnabled { sleepPreventer.setEnabled(false) }
         clearKeepAwakeWindow()   // Off ends any armed window too
         clearKeepAwakeBinding()  // …and any process it was waiting on
-        keepAwakeOverriddenKind = nil   // Off withdraws the arm-anyway gesture with the intent
+        keepAwakeOverriddenKinds.removeAll()   // Off withdraws any arm-anyway override with the intent
         keepAwakeArmedByExternalDisplay = false
     }
 
@@ -6612,7 +6615,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 
     // The root menu's first row: Start when off, Stop when on — never a re-confirm of a paused hold
-    // (that stays on the window group's ticked row, grantKeepAwakeBatteryOverrideIfOffered).
+    // (that stays on the window group's ticked row, grantKeepAwakeSuspensionOverrideIfOffered).
     @objc
     private func toggleKeepAwakeRootAction() {
         toggleKeepAwakeQuick()
@@ -6647,12 +6650,14 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if persist { persistState() }
     }
 
-    // Grant the suspension override iff an overridable condition is actually in force right now.
-    // Deliberately does NOT grant when no suspension applies: if a condition later trips,
-    // keep-awake pauses and says why, and the user can answer then.
+    // Grant overrides only for overridable conditions that are actively blocking right now.
+    // If a non-overridable condition (.thermal or .batteryCritical) is in force, nothing is granted.
+    // A condition that trips LATER (e.g. battery dropping below threshold after overriding LPM) is
+    // not in the set and still pauses Keep Awake.
     private func grantKeepAwakeSuspensionOverrideIfOffered() {
-        if let kind = effectiveKeepAwakeSuspension?.overridableKind {
-            keepAwakeOverriddenKind = kind
+        guard effectiveKeepAwakeSuspension?.overridableKind != nil else { return }
+        for kind in activeKeepAwakeSuspensions.compactMap(\.overridableKind) {
+            keepAwakeOverriddenKinds.insert(kind)
         }
     }
 
@@ -6751,7 +6756,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         guard keepAwakeBoundPID == pid else { return }
         clearKeepAwakeBinding()
         sleepPreventer.setEnabled(false)
-        keepAwakeOverriddenKind = nil       // the gesture is spent with the hold it authorized
+        keepAwakeOverriddenKinds.removeAll() // the gesture is spent with the hold it authorized
         keepAwakeArmedByExternalDisplay = false
         updateSleepPrevention()             // kills caffeinate, re-tints the bar, refreshes the group
         persistState()                      // the binding is over; nothing to carry forward
@@ -6921,16 +6926,23 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         return displays.prefix(Int(displayCount)).contains { CGDisplayIsBuiltin($0) == 0 }
     }
 
-    private func syncExternalDisplayKeepAwake(persist: Bool) {
+    // Edge-triggered on external display connect/disconnect: unrelated screen parameter changes
+    // (resolution, Dock, color profile, built-in lid changes while an external monitor stays
+    // plugged in) are ignored so manually turning Keep Awake off or `--keep-awake off` stays off
+    // until an actual disconnect/reconnect cycle.
+    private func externalDisplayParametersDidChange() {
         let externalConnected = Self.hasExternalDisplay()
-        if keepAwakeOnExternalDisplay && externalConnected {
-            guard !sleepPreventer.isEnabled else { return }
-            armKeepAwake(with: .indefinite, isUserGesture: false, persist: persist)
+        let wasConnected = lastExternalDisplayConnected
+        lastExternalDisplayConnected = externalConnected
+        guard externalConnected != wasConnected else { return }
+        if externalConnected {
+            guard keepAwakeOnExternalDisplay, !sleepPreventer.isEnabled else { return }
+            armKeepAwake(with: .indefinite, isUserGesture: false, persist: true)
             keepAwakeArmedByExternalDisplay = true
         } else if keepAwakeArmedByExternalDisplay {
             disarmKeepAwake()
             updateSleepPrevention()
-            if persist { persistState() }
+            persistState()
         }
     }
 
@@ -7005,7 +7017,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     //  - Drop the override. It answered one question — "the battery is low, keep it awake anyway?" —
     //    asked about the OLD threshold. Raising the release point to 30% at 25% charge must not inherit
     //    a "yes" the user gave about 20%. (Setting a threshold is not itself an arm, so this never
-    //    *grants* the override either — grantKeepAwakeBatteryOverrideIfOffered stays gesture-scoped.)
+    //    *grants* the override either — grantKeepAwakeSuspensionOverrideIfOffered stays gesture-scoped.)
     //  - Apply it now. updateSleepPrevention() is what makes a live window pick the new point up
     //    immediately; without it the change waits for whenever the next thermal/battery/power event
     //    happens to fire, which is the latency conditionsDidChange() exists to avoid. It also does the
@@ -7014,7 +7026,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let clamped = Tuning.clampedBatteryThreshold(fraction)
         guard clamped != keepAwakeBatteryThreshold else { return }
         keepAwakeBatteryThreshold = clamped
-        if keepAwakeOverriddenKind == .batteryLow { keepAwakeOverriddenKind = nil }
+        keepAwakeOverriddenKinds.remove(.batteryLow)
         updateSleepPrevention()
         refreshBatteryThresholdSelectionState()
         persistState()
@@ -7033,7 +7045,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     @objc
     private func togglePauseInLowPowerMode() {
         pauseKeepAwakeInLowPowerMode.toggle()
-        if keepAwakeOverriddenKind == .lowPowerMode { keepAwakeOverriddenKind = nil }
+        keepAwakeOverriddenKinds.remove(.lowPowerMode)
         updateSleepPrevention()
         persistState()
     }
@@ -7041,7 +7053,15 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     @objc
     private func toggleKeepAwakeOnExternalDisplay() {
         keepAwakeOnExternalDisplay.toggle()
-        syncExternalDisplayKeepAwake(persist: false)
+        let externalConnected = Self.hasExternalDisplay()
+        lastExternalDisplayConnected = externalConnected
+        if keepAwakeOnExternalDisplay && externalConnected && !sleepPreventer.isEnabled {
+            armKeepAwake(with: .indefinite, isUserGesture: false, persist: false)
+            keepAwakeArmedByExternalDisplay = true
+        } else if !keepAwakeOnExternalDisplay && keepAwakeArmedByExternalDisplay {
+            disarmKeepAwake()
+            updateSleepPrevention()
+        }
         refreshKeepAwakeSelectionState()
         persistState()
     }
@@ -7219,51 +7239,57 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         updateSleepPrevention()                 // unguarded (always applies keep-awake conditions)
     }
 
-    // Conditions under which we kill caffeinate even while the user's toggle is on. Precedence:
+    // All suspension conditions currently active, in strict priority order:
     //   1. thermal (.serious/.critical) — hardware protection, non-overridable
     //   2. batteryCritical (<= 5% on battery) — hard floor, non-overridable (Red Line 6)
     //   3. lowPowerMode (opt-in) — overridable by explicit user arm gesture
     //   4. batteryLow (<= configured threshold on battery) — overridable
-    private var keepAwakeSuspension: KeepAwakeSuspension? {
+    // Returning ALL active conditions (rather than stopping at the first) ensures an override
+    // granted for Low Power Mode never shadows a later low-battery threshold crossing (and vice versa).
+    private var activeKeepAwakeSuspensions: [KeepAwakeSuspension] {
+        var active: [KeepAwakeSuspension] = []
         let t = ProcessInfo.processInfo.thermalState
-        if t == .serious || t == .critical { return .thermal }
+        if t == .serious || t == .critical { active.append(.thermal) }
         if let batteryState, batteryState.onBattery {
             let fraction = batteryState.percent / Tuning.percentScale
             if fraction <= Tuning.batteryCriticalThreshold {
-                return .batteryCritical(percent: batteryState.percent)
+                active.append(.batteryCritical(percent: batteryState.percent))
             }
         }
         if pauseKeepAwakeInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled {
-            return .lowPowerMode
+            active.append(.lowPowerMode)
         }
-        guard let batteryState, batteryState.onBattery else { return nil }
-        let fraction = batteryState.percent / Tuning.percentScale
-        // The live setting, not the default: this band is the part the user can relocate. At
-        // Tuning.batteryThresholdOff (0) the band is gone entirely — a real charge never sits at or
-        // below zero, and 0% itself is already claimed by the critical floor above.
-        if fraction <= keepAwakeBatteryThreshold {
-            return .batteryLow(percent: batteryState.percent)
+        if let batteryState, batteryState.onBattery {
+            let fraction = batteryState.percent / Tuning.percentScale
+            // The live setting, not the default: this band is the part the user can relocate. At
+            // Tuning.batteryThresholdOff (0) the band is gone entirely — a real charge never sits at
+            // or below zero, and 0% itself is already claimed by the critical floor above.
+            if fraction > Tuning.batteryCriticalThreshold && fraction <= keepAwakeBatteryThreshold {
+                active.append(.batteryLow(percent: batteryState.percent))
+            }
         }
-        return nil
+        return active
     }
 
-    // The suspension actually in force: an overridable one the user has explicitly overridden doesn't
-    // suspend anything. Everything downstream (the spawn decision, the menu, the bar) reads THIS, so
-    // an honored override is consistently reflected rather than showing as paused-but-running.
+    // The highest-priority active suspension that is NOT currently overridden. Everything
+    // downstream (the spawn decision, the menu, the bar) reads THIS, so an honored override is
+    // consistently reflected while any newly tripped un-overridden condition still pauses Keep Awake.
     private var effectiveKeepAwakeSuspension: KeepAwakeSuspension? {
-        guard let suspension = keepAwakeSuspension else { return nil }
-        if let kind = suspension.overridableKind, kind == keepAwakeOverriddenKind { return nil }
-        return suspension
+        activeKeepAwakeSuspensions.first { suspension in
+            guard let kind = suspension.overridableKind else { return true }
+            return !keepAwakeOverriddenKinds.contains(kind)
+        }
     }
 
     private func updateSleepPrevention() {
-        // Retire any override once its condition clears or is replaced by a different condition
-        // (including crossing the 5% critical floor or plugging into AC): an override granted for
-        // one condition never carries over into a later or stricter one.
-        let currentSuspension = keepAwakeSuspension
-        if currentSuspension == nil
-            || currentSuspension?.overridableKind != keepAwakeOverriddenKind {
-            keepAwakeOverriddenKind = nil
+        let active = activeKeepAwakeSuspensions
+        // Crossing the 5% critical floor retires all overrides for good; otherwise prune any
+        // override whose condition has cleared (e.g. plugged into AC or Low Power Mode turned off).
+        if active.contains(where: { if case .batteryCritical = $0 { return true }; return false }) {
+            keepAwakeOverriddenKinds.removeAll()
+        } else {
+            let activeKinds = Set(active.compactMap(\.overridableKind))
+            keepAwakeOverriddenKinds.formIntersection(activeKinds)
         }
 
         sleepPreventer.applyConditions(
