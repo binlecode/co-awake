@@ -1807,7 +1807,7 @@ private final class CPULoadMonitor {
     }
 }
 
-// Reads memory used-fraction (0…1) plus swap capacity and paging rate for Diagnostics/snapshot.
+// Reads memory used-fraction (0…1) plus swap capacity and paging rate for the memory row tooltip and snapshot.
 // Same unprivileged Mach/sysctl tier as CPULoadMonitor — no private API, no subscription lifecycle.
 // Used-fraction is an instantaneous point read (valid on the first tick, no EMA) and directly drives
 // both the animation speed and the trace chart; swap capacity and rate are secondary diagnostics.
@@ -2264,7 +2264,7 @@ private final class FanLoadMonitor {
     // One fan's current readout: actual RPM and its 0…1 utilization (actual/max).
     struct FanReading { let rpm: Double; let utilization: Double }
     // Fastest fan's utilization — matches the primary RPM figure and drives both trace and animation.
-    // Per-fan readings (Diagnostics split) are in `perFan`.
+    // Per-fan readings (the fan row tooltip) are in `perFan`.
     private(set) var currentUtilization: Double = 0
     private(set) var perFan: [FanReading] = []
     private(set) var hasSample = false
@@ -2630,7 +2630,7 @@ private final class DiskLoadMonitor {
 
 // Battery as a load source: an instantaneous charge-level point read (0…1, valid on the first sample)
 // that drives the readout, trace chart, and animation speed uniformly, plus instantaneous discharge
-// current (mA, from IOKit Power Sources' "Current" key) for Diagnostics and snapshot. Available only
+// current (mA, from IOKit Power Sources' "Current" key) for snapshot. Available only
 // when a battery exists (desktop Macs → source disabled + launch fallback to CPU, exactly like Fan on
 // fanless Macs). Reuses the same unprivileged IOPSCopyPowerSourcesInfo plumbing as
 // evaluateBatteryState. `nil` (never a fabricated 0) on read failure.

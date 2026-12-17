@@ -300,15 +300,13 @@
 awake snapshot | jq '{bw_gbps, memory_pressure, swap_mibs, thermal}'   # 推理前体检
 awake snapshot | jq '{temp_c, thermal, fan_rpm, cpu_p_pct, cpu_e_pct}' # 发热定因
 awake status | jq -e .keep_awake.active                                # 用户是否开启了防休眠意图（暂停时仍为 true，真防睡须看 pmset）
-awake --preset horse-black --display value                             # 换外观（运行中热切换）
+awake --preset horse-black --display value                             # 换外观（启动时；运行中先退出）
 awake --keep-awake 2h                                                  # 人用：定时 2 小时
 long-job.sh & awake --keep-awake-pid $!                                # 人用：任务结束即释放（状态栏可见）
 caffeinate -i -w "$PID"                                                # Agent 用：绑定任务 PID，不经过本应用
 ```
 
-**设置旗标**（启动时或对运行中实例都有效）：`--preset`、`--display`、`--load-source`、`--keep-awake`（`off` / `on` / 带单位的时长如 `30m`、`1h30m`，最长 24h；初次启动时传入非法或裸数字会发出警告并以 Keep Awake 关闭状态启动，转发给运行中实例时则严格报错拒绝）、`--keep-awake-pid`、`--battery-threshold`（整数百分比 6–100 或 `off`）。每个旗标都有对应环境变量 `CO_AWAKE_<FLAG>`，旗标优先。
-
-**仅启动时有效**：`--no-update-check`、`--foreground`。
+**旗标与环境变量**：完整列表、取值与默认值只以 `awake --help` 为准（semver 范围见 `CHANGELOG.md` 顶部 Public API）。旗标只在启动时生效；实例运行时再跑 `awake` 一律 exit 1。
 
 ---
 
@@ -317,11 +315,11 @@ caffeinate -i -w "$PID"                                                # Agent �
 | 问题 | 答案 |
 |---|---|
 | `awake snapshot` 退出码 2，提示 `build` | 二进制还没编译过。运行 `awake build` 一次即可；`snapshot` 故意不替你编译，避免一次查询变成 30 秒的编译。 |
-| `snapshot` 为什么要 0.3 秒？ | 网速、磁盘、换页、DRAM 总线带宽、神经引擎功耗都是「两次采样之差」，必须等待约 200ms 的物理采样窗口。放电电流等则是即时读数。 |
-| 菜单里某个读数源不见了 | 本机读不到该硬件（如 Intel 无带宽 / 神经引擎、台式机无电池、Air 无风扇），自动隐藏。 |
+| `snapshot` 为什么要 0.3 秒？ | 网速、磁盘、换页、DRAM 总线带宽都是「两次采样之差」，必须等待约 200ms 的物理采样窗口。放电电流等则是即时读数。 |
+| 菜单里某个读数源不见了 | 本机读不到该硬件（如 Intel 无带宽、台式机无电池、Air 无风扇），自动隐藏。 |
 | 首行是 `Start Keep Awake`（没开），但 Mac 就是不睡 | 看菜单 `Keep Awake For ▸` 正下方的整机状态行（`Mac held awake — …`）和它下面缩进的几行：每个持有睡眠断言的其他进程一行。可用 `pmset -g assertions` 交叉核对。 |
 | Keep Awake 自己暂停了 | 首行会带 `· paused`，`Keep Awake For ▸` 里写明原因：电量低、电量 ≤ 5%，或机器过热。条件解除后自动恢复。 |
-| 暂停时定时窗口会顺延吗？ | 不会。窗口按墙上时钟走，暂停期间照样倒计时。如果暂停期间就过了结束时间：同一次运行里条件解除后大约 1 秒就自动结束；在那之前首行仍是 `Stop Keep Awake · paused`（没有倒计时），点它就彻底关闭。应用重启后，过期的窗口不会恢复。 |
+| 暂停时定时窗口会顺延吗？ | 不会。窗口按墙上时钟走，暂停期间照样倒计时，到点即结束，即使仍在暂停中。应用重启后，过期的窗口不会恢复。 |
 | 怎么关掉 Keep Awake？ | 点菜单首行 `Stop Keep Awake …`，或 Option-click 图标。`Keep Awake For ▸` 里没有 `Off`。 |
 | 怎么换驱动源？ | 直接点菜单里的读数行。圆点在哪行，哪行就是驱动源。 |
 | 合盖后还是睡了 | 电池供电合盖无法用无特权方式阻止。接电源 + 外接显示器才能合盖运行。本应用不会用 `pmset disablesleep` 改系统策略。 |

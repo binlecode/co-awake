@@ -136,7 +136,7 @@ The split reads the tick array already in hand rather than opening a second IORe
 (per-core residency) on every tick of the default source.
 
 A machine that publishes no cluster map (Intel, and anything else that answers none) has no split:
-the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The whole-machine figure is unaffected.
+the CPU row tooltip omits the P/E split and the snapshot keys are absent. The whole-machine figure is unaffected.
 
 ### 4.2 Memory & Swap Monitoring (`MemoryLoadMonitor`)
 
@@ -146,7 +146,7 @@ the `Diagnostics ▸` CPU row is hidden and the snapshot keys are absent. The wh
   $$\text{availablePages} = \text{free\_count} + \text{purgeable\_count} + \text{external\_page\_count}$$
   $$\text{currentUsedFraction} = 1 - \frac{\text{availablePages} \times \text{pageSize}}{\text{totalPhysicalRAM}}$$
   `currentUsedFraction` directly drives both the animation speed and the trace chart (1:1 with the displayed percentage).
-- **Swap Capacity & Paging Rate:** Measures `vm.swapusage` capacity and delta of `swapins` + `swapouts` over elapsed wall time $\Delta t$, surfaced in `Diagnostics ▸` and `snapshot` (`swap_mibs`).
+- **Swap Capacity & Paging Rate:** Measures `vm.swapusage` capacity and delta of `swapins` + `swapouts` over elapsed wall time $\Delta t$, surfaced in the memory row tooltip and `snapshot` (`swap_mibs`).
 
 ### 4.3 SMC Sensor Architecture (`SMCClient`)
 
@@ -196,13 +196,13 @@ Battery telemetry operates across two distinct time domains to honor the unprivi
 1. **High-Frequency Dynamic Telemetry (`BatteryLoadMonitor`)**:
    - Sampled periodically during active telemetry.
    - Reads battery charge fraction (`0.0..1.0`) and instantaneous discharge current (`kIOPSCurrentKey`) via unprivileged `IOPSCopyPowerSourcesInfo()`.
-   - Charge fraction directly drives the readout, trace chart, and animation speed uniformly; discharge current is surfaced in `Diagnostics ▸` and `snapshot` (`battery_a`).
+   - Charge fraction directly drives the readout, trace chart, and animation speed uniformly; discharge current is surfaced in `snapshot` (`battery_a`).
 2. **Static Health & Capacity Diagnostics (`BatteryDiagnosticsReader`)**:
    - Battery health and cycle counts are slow-moving hardware metrics that degrade over months, not seconds.
    - **Strict Zero-Polling Invariant**: Health diagnostics are **never** queried in the background 2s telemetry loop or vsync game loop.
    - **Menu-Gated Single Read**: Queried unprivileged from `AppleSmartBattery` via `IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))` strictly once on `menuWillOpen(_:)`, and cleared on `menuDidClose(_:)`.
    - **Normalizations**: Extracts mAh capacities (`FullChargeCapacity` / `AppleRawMaxCapacity`, `NominalChargeCapacity`, and `DesignCapacity`) from `AppleSmartBattery`'s nested `BatteryData` dictionary on Apple Silicon as well as top-level properties on Intel Macs, avoiding the top-level `MaxCapacity = 100` state-of-charge denominator trap. Computes service recommendation conditions when health falls below 80% or `PermanentFailureStatus != 0`.
-   - **Presentation**: While loaded, adds health and cycles to the `Diagnostics ▸` battery row (`Battery: AC · 100% health · 113 cycles`), puts the condition and capacity into the status item's VoiceOver label (`Normal · 8478/8579 mAh`), and provides the root battery row's multi-line tooltip with granular mAh capacities. The root row itself stays one primary value (`Battery: 80%`).
+   - **Presentation**: While loaded, fills the battery row tooltip (health and condition, cycle count, maximum and nominal mAh capacity), puts the condition and capacity into the status item's VoiceOver label (`Normal · 8478/8579 mAh`), and the root row itself stays one primary value (`Battery: 80%`).
    - **Graceful Desktop Omission**: On AC-only desktop Macs lacking an `AppleSmartBattery` service, the reader cleanly returns `nil`, and the menu seamlessly preserves standard desktop AC status with zero visual defects or overhead.
 
 `CO_AWAKE_FORCE_BATTERY=<pct>[:battery|:ac]` pins the charge and power state on `BatteryLoadMonitor` itself, not on a caller. Two places in the app read `IOPSCopyPowerSourcesInfo` — Keep Awake's suspension policy (§ 7.2) and this reader — and a hook honored by only one of them would let them disagree about the same battery in the same run. Current (mA) is left real: the hook simulates a charge and a power state, nothing else. On a desktop it also makes the reader *answer*, which is the only way a machine with no battery can exercise the path at all.
@@ -370,7 +370,7 @@ Occlusion stops the game loop, power or thermal pressure caps the speed, and Red
   - `ProcessInfo.thermalState` is `.serious` or `.critical` (`ProcessInfo.thermalStateDidChangeNotification`)
 - **Action:** Speed multiplier is capped at `Tuning.constrainedSpeedCeilingFraction` ($0.5\times$ range midpoint).
 
-**Kernel throttling is a separate fact from this self-throttling, and the menu states them separately.** `KernelThermalPressure` maps `ProcessInfo.thermalState` to a level and annotates the root *temperature* row with `· Thermal Throttling` at `.serious` / `.critical`, after the primary value (`Temperature: 72 °C · Thermal Throttling`, and after `parked` too). The sensor spread lives in `Diagnostics ▸` and is not repeated. Three constraints shape it:
+**Kernel throttling is a separate fact from this self-throttling, and the menu states them separately.** `KernelThermalPressure` maps `ProcessInfo.thermalState` to a level and annotates the root *temperature* row with `· Thermal Throttling` at `.serious` / `.critical`, after the primary value (`Temperature: 72 °C · Thermal Throttling`, and after `parked` too). The sensor spread lives in the temperature row tooltip and is not repeated. Three constraints shape it:
 
 - **Level only, never a percentage.** Apple Silicon manages clocks on-die via CLPC and publishes no unprivileged frequency cap: `IOPMCopyCPUPowerStatus` answers `kIOReturnNotFound`. Intel's `CPU_Speed_Limit` is excluded from the build: no Intel hardware is available to this project, so both the IOKit read and the row it would annotate would ship unverified — and § 4.3's claim that `Tp**` discovery spans Intel is itself untested here (`floatKey` accepts only `flt `-typed keys, so an Intel Mac may answer with a different type rather than a different name). Deriving a percentage from a discrete level would be a fabricated reading.
 - **No new telemetry source, no new timer, no new sample.** It reads a property the app already observes, inline in `refreshMenuMetrics()` — so it is evaluated on that method's existing cadence (the 2s tick and `menuWillOpen`) and adds no cache, no timer of its own, and no IOKit call.

@@ -80,7 +80,7 @@ Already have the repo checked out? `./awake` from the repo directory works the s
 
 ```bash
 awake                                      # start in the menu bar (detached; default preset horse-white)
-awake --preset horse-black --display value # change the look — live, if it is already running
+awake --preset horse-black --display value # start with another look (quit a running one first)
 awake snapshot                             # one JSON line of hardware readings, then exit
 awake status                               # is an instance up, is it holding the Mac awake
 awake presets                              # the built-in preset keys
@@ -112,7 +112,7 @@ load (default); `trace` — a 12-slot monochrome sparkline; `value` — a live r
 **Nine load sources** (`--load-source`, or click its readout row in the menu) choose what drives the animation:
 `cpu` (default, with a P/E-cluster split), `memory` (with swap), `bandwidth` (DRAM bus GB/s — usually
 the ceiling for local model inference), `gpu`, `network`, `disk`, `fan`,
-`battery` (charge level, with discharge current in `Diagnostics ▸`), and `temperature` (hottest die sensor, 0–100 °C). A source this Mac can't read is hidden
+`battery` (charge level; discharge current in `snapshot`), and `temperature` (hottest die sensor, 0–100 °C). A source this Mac can't read is hidden
 and falls back to `cpu`. How each is measured: [ARCHITECTURE § 4](docs/ARCHITECTURE.md#4-hardware-telemetry--scaling-subsystems).
 
 **The dropdown** is a live dashboard of every available reading, plus Keep Awake, appearance, start
@@ -173,13 +173,12 @@ was armed (user intent; `remaining_s` for a timed window). Read-only. Details: [
 ## Keep Awake
 
 For a person stepping away. ⌥-click the menu bar item (or click the menu's first row) to toggle it, or pick a window from
-`Keep Awake For ▸` (30 min to 8 h, custom up to 24 h, until turned off, or until a process exits). From the
-command line:
+`Keep Awake For ▸` (30 min to 8 h, until turned off, or until a process exits). At launch from the command line
+(every flag and limit: `awake --help`):
 
 ```bash
 awake --keep-awake 4h                  # a window (a unit is required: 30m, 2h, 1h30m; max 24h)
 awake --keep-awake on                  # until turned off
-awake --keep-awake off                 # release now; the app keeps running
 long-job.sh & awake --keep-awake-pid $!   # until that job exits, visible in the menu bar
 awake --battery-threshold 10           # release at 10% on battery instead of 20% (6–100, or off)
 ```
