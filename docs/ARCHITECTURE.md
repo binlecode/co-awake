@@ -19,7 +19,7 @@ proposal. Doc kinds and their lifecycle follow `~/.agents/docs/ARCH-doc-taxonomy
 
 co-awake is a single-file, unbundled native macOS menu bar application written in Swift and AppKit. It visualizes real-time hardware telemetry by driving the playback rate of an animated status-bar GIF and providing an integrated live diagnostic dashboard with built-in sleep inhibition.
 
-There is **one CLI grammar for two kinds of caller, three entry paths, and one shared telemetry engine**. The first argument is always a verb, every setting is a named flag, and every command answers with one JSON line — so an agent drives the app over argv while a person uses the menu. `start` (the default verb) is the GUI: it launches the status bar visualizer, and refuses when an instance is already running (§ 8.4). `snapshot` is a single-shot JSON reading of the physical hardware for non-visual consumers (§ 4.7); `status` reports whether an instance is resident and its sleep hold (§ 8.3); `presets` lists `gifs/presets.json` (§ 9.1). The paths are strictly partitioned: `status` inspects process and state files without initializing telemetry readers; `snapshot` and the GUI share `TelemetryCore` and nothing else.
+There is **one CLI grammar for two kinds of caller, three entry paths, and one shared telemetry engine**. The first argument is always a verb, every setting is a named flag, and every command answers with one JSON line — so an agent drives the app over argv while a person uses the menu. `start` (the default verb) is the GUI: it launches the status bar visualizer, and refuses when an instance is already running (§ 8.4). `snapshot` is a single-shot JSON reading of the physical hardware for non-visual consumers (§ 4.7); `status` reports whether an instance is resident and its sleep hold (§ 8.3); `presets` lists `gifs/presets.json` (§ 9.1); `toggle` sends `SIGUSR1` to flip Keep Awake on the resident instance (§ 8.4). The paths are strictly partitioned: `status` and `toggle` inspect the process table (and `status` reads `state.json`) without initializing telemetry readers; `snapshot` and the GUI share `TelemetryCore` and nothing else.
 
 The launcher dispatches `status` and `snapshot` straight to the binary and runs the singleton guard, then the compile, only for `start` (§ 2). `status` reads the process table and the state file; `snapshot` and the GUI share `TelemetryCore`, nine unprivileged readers over Mach, IOKit, SMC and IOReport (§ 4).
 
@@ -42,7 +42,7 @@ Read-only verbs go to the binary first; `build` compiles and stops; `start` runs
 
 ### Compilation Mechanics
 
-- **Dispatch Ahead of Guard and Compile:** `--help`, `status`, `snapshot`, `presets`, and any word the grammar refuses go straight to the binary, ahead of toolchain checks, the singleton guard and any compile. The launcher replaces itself via `exec`, or exits 2 naming `build` when there is no binary yet. None of them writes or locks anything, so a query never pays compile latency or races a running instance, and a refused spelling is answered on the terminal instead of in a detached log.
+- **Dispatch Ahead of Guard and Compile:** `--help`, `status`, `snapshot`, `presets`, `toggle`, and any word the grammar refuses go straight to the binary, ahead of toolchain checks, the singleton guard and any compile. The launcher replaces itself via `exec`, or exits 2 naming `build` when there is no binary yet. None of them compiles or locks anything, so a query or signal toggle never pays compile latency or races a running instance, and a refused spelling is answered on the terminal instead of in a detached log.
 - **Atomic Rename & Ad-Hoc Signing Identifier:** When compiling, the launcher outputs to `build/CoAwake.new` (the binary lives in the gitignored `build/`; a root `CoAwake` left by a pre-4.2 install is deleted so a stale login item fails to start instead of running old code), stamps the Mach-O binary's embedded `CodeDirectory` identifier as `com.binle.coawake` (`codesign -fs - -i com.binle.coawake`) so it matches the LaunchAgent label rather than the temporary filename `CoAwake.new`, and invokes `mv` (`rename(2)`) over `build/CoAwake`. This guarantees that an existing live process paging from the Mach-O binary does not crash during a rebuild, while satisfying macOS Background Task Management (BTM) and EDR code-signature verification.
 - **`build`:** Exposes the compilation branch without launching the process. Used by the in-app self-updater to build newly pulled source code while the current instance remains live, and by `install.sh` and the login-item installer.
 - **Singleton Guard Before Compile:** On the `start` path, `pgrep -U "$(id -u)"` executes strictly before `compile_if_stale`, ensuring that duplicate launch requests never attempt concurrent compilation against the same target binary. A match means `start` exits 1 with no compile (§ 8.4).
@@ -525,8 +525,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
   the menu is open; positions never do.
 - **One primary value per root row, secondary splits in hover tooltips.** Which half of the chip, which fan, or battery health/cycles — those secondary splits live on each root row's
   `toolTip` (`sourceTooltipText(for:)` / `breakdownText(for:)`), eliminating duplicate hardware rows.
-- **`Keep Awake For ▸`** holds the duration/process window selector and, as its last row, the battery
-  release threshold.
+- **`Keep Awake For ▸`** holds the duration/process window selector, the opt-in Keep Awake policy toggles (`Allow Display Sleep`, `Pause in Low Power Mode`, `Keep Awake with External Display`), and, as its last row, the battery release threshold.
 - **Who holds this Mac awake is a root answer, not a setting.** Directly under `Keep Awake For ▸`, the
   disabled machine row (`Mac held awake — …` / `Idle sleep held…` / `Nothing holding sleep`) and one
   indented, disabled row per holder (§ 7.3). Both stay standard disabled `NSMenuItem`s (`action = nil`,
@@ -555,17 +554,19 @@ Arming spawns a `caffeinate` child bound to this process; the battery/thermal po
 
 ### 7.1 Child Process Binding & Intent Separation
 
-- **Subprocess Execution:** Spawns `/usr/bin/caffeinate -di -w <app_pid> [-t <seconds>]`.
-- **Display + Idle Sleep:** Uses `-di` (preventing display and idle sleep).
-- **Intent vs Running State:** `SleepPreventer` maintains `isEnabled` (user intent) separately from `isRunning` (child process active). When suspended by low battery or thermal events, intent remains set, and the child respawns automatically when conditions normalize.
+- **Subprocess Execution:** Spawns `/usr/bin/caffeinate -di -w <app_pid> [-t <seconds>]` by default, or `/usr/bin/caffeinate -i -w <app_pid> [-t <seconds>]` when **Allow Display Sleep** is enabled.
+- **Display + Idle Sleep (`-di`) vs Opt-in Idle-Only (`-i`):** `-di` is the default because modern Apple Silicon Macs can follow display sleep into system sleep under `-i` alone (`docs/RUNBOOK-user-manual.md` scenario 3). Users who want display sleep while holding idle sleep opt in via `Keep Awake For ▸ Allow Display Sleep` or `--allow-display-sleep on` (`CO_AWAKE_ALLOW_DISPLAY_SLEEP`); toggling while active respawns the child so the new flag takes effect immediately.
+- **Intent vs Running State:** `SleepPreventer` maintains `isEnabled` (user intent) separately from `isRunning` (child process active). When suspended by low battery, thermal events, or (when opted in) Low Power Mode, intent remains set, and the child respawns automatically when conditions normalize.
+- **External Display Auto-Arm (Opt-In):** When `Keep Awake with External Display` is enabled, `hasExternalDisplay()` queries `CGGetOnlineDisplayList` and checks `CGDisplayIsBuiltin(id) == 0` (covering both extended and hardware-mirrored external displays, unlike `NSScreen.screens` which collapses mirrored displays). Evaluated after `applyLaunchKeepAwakeState()` (unless `--keep-awake off` was explicitly given) and on `NSApplication.didChangeScreenParametersNotification`. Auto-armed holds carry a runtime-only `keepAwakeArmedByExternalDisplay` flag (`isUserGesture: false`, so connect never grants a suspension override); any manual arm or disarm clears it so unplugging a monitor never cancels a user-armed hold.
 - **Menu Bar Countdown Display:** Windowed assertions display a real-time seconds-resolution countdown on the active status item slot (see § 6.2).
 
 ### 7.2 Safety Floor & Configurable Thresholds
 
 - **Configurable Battery Release:** Defaults to 20% (`Tuning.batteryLowThresholdDefault`), adjustable via CLI `--battery-threshold` or `Keep Awake For ▸ Battery Release Threshold ▸`, whose parent row carries the current value (`: 20%` / `: Never`) and a tooltip stating that the 5% release still applies — under `Never` too. The accepted range is **6%–100%** (`Tuning.batteryThresholdMin`…`batteryThresholdMax`), or `Never` / `0`; the menu offers 10 / 15 / 20 / 30% and `Never` as rows; any other whole percent in range comes from the CLI. The minimum sits **above** the 5% floor on purpose, so no setting can reach it.
+- **Suspension Precedence & Opt-In Low Power Mode Pause:** `keepAwakeSuspension` evaluates in strict order: (1) `.thermal` (`.serious`/`.critical`, non-overridable), (2) `.batteryCritical` ($\le 5\%$ on battery, non-overridable), (3) `.lowPowerMode` (opt-in `Pause in Low Power Mode`, overridable), (4) `.batteryLow` (on battery $\le$ threshold, overridable).
 - **5% Hard Critical Floor:** `Tuning.batteryCriticalThreshold` (0.05). If battery drops to $\le 5\%$, all sleep assertions release immediately, overriding manual user overrides.
 - **The 5% floor is not a menu setting.** No threshold row, CLI value or restored state reaches it: `Tuning.batteryThresholdMin` (6%) sits above it and `KeepAwakeSuspension.batteryCritical` is non-overridable by construction. Changing it is a change to this section, never a menu option.
-- **Low Battery Override Floor:** Arming Keep Awake while already below the threshold sets `keepAwakeBatteryOverride`, honoring user intent down to the 5% hard floor. An explicit "arm anyway" override is honored strictly between the configured threshold (e.g. 20%) and 5%; it deliberately never extends below the 5% physical floor into a hard power-off.
+- **Scoped Overridable Suspension Override:** Arming Keep Awake via an interactive gesture while an overridable suspension (`.batteryLow` or `.lowPowerMode`) is active records its `OverridableKind` (`keepAwakeOverriddenKind`), honoring intent down to the 5% hard floor without leaking across condition types (an override granted for low battery never silently bypasses Low Power Mode if enabled later, and vice versa). The override retires automatically once the condition clears or changes.
 
 ### 7.3 System Assertion Telemetry (`SleepAssertionMonitor`)
 
@@ -632,10 +633,11 @@ one that costs the job.
 - **Unprivileged Clamshell Sleep Boundary:** Subprocess `caffeinate -di -w <pid>` cannot prevent clamshell (closed-lid) sleep on battery power. Inhibiting clamshell sleep on battery requires mutating system-wide NVRAM power settings via root-privileged `pmset disablesleep`, which violates the unprivileged execution tenet and risks leaving sleep permanently disabled on crash. Supported closed-lid operation requires Apple's standard clamshell conditions (AC power + external display).
 - **Persistent-Only Notification Boundary:** State transitions (such as battery suspension) are conveyed exclusively via the status item's persistent dimmed track line (§ 7.2). Transient HUD panels and system notifications are excluded: transient panels are missed during unattended operation, and native notifications require an application bundle. Re-proposal requires an unbundled, non-obtrusive mechanism that does not miss unattended background events.
 
-### 7.6 Quick Toggle: the First Row and Option-Click
+### 7.6 Quick Toggle: the First Row, Option-Click, and `awake toggle`
 
-Keep Awake has one switch with two triggers: the menu's **first row** and **Option-click** on the status
-item (§ 6.3), matching the modifier-click convention of the system's own Wi-Fi and Battery items. Both
+Keep Awake has one switch with three triggers: the menu's **first row**, **Option-click** on the status
+item (§ 6.3, matching the modifier-click convention of the system's own Wi-Fi and Battery items), and
+**`awake toggle`** (`SIGUSR1` → `DispatchSourceSignal`, § 8.4). All three
 call `toggleKeepAwakeQuick()`, a thin shell over `armKeepAwake(with:)` and `disarmKeepAwake()` — the
 same functions the `Keep Awake For ▸` duration rows use. That is what makes every guarantee below
 inherited rather than re-argued:
@@ -669,8 +671,8 @@ state table where one fact would shadow another:
 So `Stop Keep Awake · 29:58 left · paused` is one row. A click on any `Stop …` form means exactly one thing,
 withdraw the intent; a row that might arm *or* disarm depending on a hidden state is the ambiguity this
 replaces. Why it is paused is said once, in the `Keep Awake For ▸` status row, not on the first row.
-Re-confirming the low-battery override ("hold anyway") stays on the ticked duration row inside
-`Keep Awake For ▸` (`grantKeepAwakeBatteryOverrideIfOffered()`).
+Re-confirming an overridable suspension override ("hold anyway") stays on the ticked duration row inside
+`Keep Awake For ▸` (`grantKeepAwakeSuspensionOverrideIfOffered()`).
 
 `title` is set before `attributedTitle`, because VoiceOver reads only `title`. Monospaced digits are
 applied only while a countdown ticks; otherwise `attributedTitle` is cleared so a stale countdown render
@@ -737,9 +739,12 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
     "deadline": "2026-12-15T22:30:00Z"
   },
   "settings": {
+    "allowDisplaySleep": false,
     "batteryThreshold": 0.20,
     "displayMode": "gif",
+    "keepAwakeOnExternalDisplay": false,
     "loadSource": "cpu",
+    "pauseKeepAwakeInLowPowerMode": false,
     "preset": "horse-white"
   }
 }
@@ -798,9 +803,12 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **Target: the oldest instance that started before the caller.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard, considering only candidates whose `p_starttime` (read from the same `KERN_PROC_UID` entry the tie-break uses) is strictly earlier than the caller's own. Oldest, because the transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` — are always younger than the menu-bar instance. Before the caller, because an instance that is itself still booting sees only such younger processes; taking one for a resident would make the booting instance refuse and exit with nothing left resident (R32). If the caller cannot read its own start time it cannot tell who is resident, so `start` exits 1 and starts nothing.
 
+**Signal-only `toggle` verb.** `awake toggle` takes no arguments (dispatched by the launcher straight to `exec_binary` ahead of the singleton guard and compile), resolves the resident PID through the exact same `ResidentInstance.pid()` (`ProcessProbe.oldestMatch` started before caller — never `newestMatch`, so a concurrent `snapshot`/`status` is never signaled), and sends `SIGUSR1`. The resident ignores default `SIGUSR1` before `NSApplication.run()` and routes it via `DispatchSourceSignal` to `toggleKeepAwakeQuick()` on `@MainActor`. Replies `{"action":"toggled","pid":N}` (exit 0) on signal delivery — deliberately omitting post-toggle `active` state because signal handling is asynchronous and subject to the 5% floor/thermal guard; callers read state via `status`. Exits 1 with stderr and empty stdout when no instance is resident, companion arguments are given, the process table is unreadable, or `kill(2)` fails.
+
 **Not covered** (decision · why · reopen when):
 
-- Changing a running instance from the CLI — the forwarding path (per-request spool, `SIGUSR1`, boot-time target races) cost more test, review and doc surface than it bought for a single-user menu-bar app (Master, 2026-12-15). Reopen when an agent must change a live setting and quitting and restarting is not acceptable.
+- Changing arbitrary running settings from the CLI — declined: the general forwarding path (per-request spool, settings parser, boot-time target races) cost more test, review and doc surface than it bought for a single-user menu-bar app (Master, 2026-12-15); signal-only `awake toggle` covers the hot-path Keep Awake flip with zero spool or IPC protocol (Master, 2026-12-17). Reopen when an agent must mutate a non-Keep-Awake live setting and quitting and restarting is not acceptable.
+- CLI flags for `Pause in Low Power Mode` and `Keep Awake with External Display` — declined (Master, 2026-12-17): menu + `state.json` only keeps the CLI slim; `--allow-display-sleep` is the only new Keep Awake policy flag. Reopen when headless scripting needs to configure either policy at launch.
 - A `stop` verb — `status` supplies the pid; the menu's Exit and `kill <pid>` cover it. Reopen when an agent must release the app itself, not only Keep Awake.
 - Two `start`s in the same instant with nothing resident — both launch; closing the few-ms window between `pgrep` and the new process needs a lock held across exec, which the daemon-free path lacks. Reopen when observed in practice.
 
@@ -902,7 +910,7 @@ the cold-start fallback for an unknown preset keyword (§ 9.1).
 
 The first argument is a verb; omitted, or a flag, means `start`. The flag reference is `awake --help`, generated by the binary; the semver surface is the Public API list at the top of `CHANGELOG.md`. Flags apply at launch only; with an instance resident, `start` exits 1 and changes nothing (§ 8.4).
 
-*No-arguments invariant:* `status`, `snapshot` and `presets` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
+*No-arguments invariant:* `status`, `snapshot`, `presets` and `toggle` take nothing; any companion argument is exit 1 with stdout left empty. Old spellings (`set`, `--once`, `--status`, `--precompile`, `--label`, `--no-detach`, `--detach`, a bare preset word) get the generic unknown-command or unknown-flag error, exit 1.
 
 *Retiring a spelling:* the login item's argv is fixed at `build/CoAwake start` (`scripts/install-login-item.sh` takes no arguments; settings come from `state.json`), so a flag removal cannot break a login item registered by these scripts. An older plist keeps its baked argv, which `launchctl kickstart` replays on an in-app update; since 4.2.0 that argv names the deleted root `CoAwake`, so the restart fails until `install.sh --login` or Start at Login re-registers it.
 
@@ -915,6 +923,7 @@ The first argument is a verb; omitted, or a flag, means `start`. The flag refere
 | `CO_AWAKE_DISPLAY` | Mode | `gif` | Sets default status bar display mode |
 | `CO_AWAKE_KEEP_AWAKE` | Duration string | `off` | Sets startup Keep Awake hold duration |
 | `CO_AWAKE_KEEP_AWAKE_PID` | Integer PID | unset | Sets process-bound Keep Awake hold |
+| `CO_AWAKE_ALLOW_DISPLAY_SLEEP` | `on` \| `off` | unset (`off`) | Switches Keep Awake between `caffeinate -i` and `-di` |
 | `CO_AWAKE_BATTERY_THRESHOLD`| Percentage string | `20` | Sets battery release threshold |
 | `CO_AWAKE_LOG_FILE` | Path string | `~/Library/Logs/co-awake.log` | Detached execution and restart output log path |
 | `CO_AWAKE_BIN_NAME` | String | `CoAwake` | Launcher → binary plumbing, not a user setting |
@@ -948,10 +957,10 @@ does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push t
 instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
 directions.
 
-**The menu itself is not verified.** Without Accessibility (TCC) a shell cannot read an `NSMenu`, and
+**The menu itself and OS-privileged/hardware-only triggers are not machine-verified.** Without Accessibility (TCC) a shell cannot read an `NSMenu`, and
 no `LOG_*` hook carries the first row's title, submenu nesting, enabled state, selection marks, click
-routing, VoiceOver speech or keyboard reach. What *is* scripted is every effect behind them: the
-setters, the Keep Awake lifecycles and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. Any
+routing, VoiceOver speech or keyboard reach. Likewise, live Low Power Mode toggling requires root (`pmset -a lowpowermode`) and external display hot-plug requires physical display hardware; neither gets a fake test or a new Public API `CO_AWAKE_FORCE_*` hook (`state.json` persistence for both flags is covered in `tests/qa.sh`). What *is* scripted is every effect behind them: the
+setters, the Keep Awake lifecycles (`-i`/`-di`, `toggle` via `SIGUSR1`), and the `row=` strings `LOG_AWAKE` / `LOG_THERMAL` print. Any
 hand-started instance runs with an isolated `CO_AWAKE_STATE_FILE`.
 
 - Declined: a manual menu walk or an Accessibility menu dump as release evidence. It needs TCC and a human per release, and catches only what scripted effects already cover. Reopen when: a menu regression ships with `qa.sh` all green.

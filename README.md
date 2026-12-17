@@ -81,6 +81,7 @@ Already have the repo checked out? `./awake` from the repo directory works the s
 ```bash
 awake                                      # start in the menu bar (detached; default preset horse-white)
 awake --preset horse-black --display value # start with another look (quit a running one first)
+awake toggle                               # toggle Keep Awake on the running instance via SIGUSR1
 awake snapshot                             # one JSON line of hardware readings, then exit
 awake status                               # is an instance up, is it holding the Mac awake
 awake presets                              # the built-in preset keys
@@ -92,6 +93,7 @@ The first argument is a command; leave it out and it means `start`:
 | Command | Does |
 |---|---|
 | `awake [start] [flags]` | Start in the menu bar. With an instance already running it exits 1 and changes nothing (change settings from the menu, or quit and restart). Replies `{"action":"started","pid":N,"log":"<path>"}` |
+| `awake toggle` | Toggle Keep Awake on the running instance via `SIGUSR1` (replies `{"action":"toggled","pid":N}`; exits 1 if not running) |
 | `awake snapshot` | Every hardware reading in physical units, without touching the menu bar |
 | `awake status` | Is an instance up, and is it holding the Mac awake |
 | `awake presets` | The built-in presets (key, title) and the default |
@@ -172,19 +174,21 @@ was armed (user intent; `remaining_s` for a timed window). Read-only. Details: [
 
 ## Keep Awake
 
-For a person stepping away. ⌥-click the menu bar item (or click the menu's first row) to toggle it, or pick a window from
-`Keep Awake For ▸` (30 min to 8 h, until turned off, or until a process exits). At launch from the command line
+For a person stepping away. ⌥-click the menu bar item (or click the menu's first row, or run `awake toggle`) to toggle it, or pick a window from
+`Keep Awake For ▸` (30 min to 8 h, until turned off, or until a process exits). Under the same submenu you can opt into **Allow Display Sleep** (`caffeinate -i` instead of `-di`), **Pause in Low Power Mode**, and **Keep Awake with External Display**. At launch from the command line
 (every flag and limit: `awake --help`):
 
 ```bash
 awake --keep-awake 4h                  # a window (a unit is required: 30m, 2h, 1h30m; max 24h)
 awake --keep-awake on                  # until turned off
+awake --allow-display-sleep on         # use caffeinate -i instead of -di (display may sleep)
 long-job.sh & awake --keep-awake-pid $!   # until that job exits, visible in the menu bar
 awake --battery-threshold 10           # release at 10% on battery instead of 20% (6–100, or off)
+awake toggle                           # flip Keep Awake on a running instance (Raycast / hotkeys)
 ```
 
-It holds sleep with `caffeinate -di -w <app pid>`, so the hold dies with the app. It pauses on battery
-below the release point (default 20%) or under serious thermal pressure, resumes when that clears, and
+It holds sleep with `caffeinate -di -w <app pid>` by default (or `-i -w <app pid>` when Allow Display Sleep is on — note that on Apple Silicon the Mac may still sleep after the display turns off under `-i` alone), so the hold dies with the app. It pauses on battery
+below the release point (default 20%), under serious thermal pressure, or (when opted in) under Low Power Mode, resumes when that clears, and
 **always releases at 5% battery** — no flag, menu action or saved state gets past that floor. A timed
 window survives a relaunch or reboot as its remaining time; an indefinite or process-bound hold does
 not. Every state and rule: [user manual](docs/RUNBOOK-user-manual.md); mechanism: [ARCHITECTURE § 7](docs/ARCHITECTURE.md#7-integrated-sleep-prevention-sleeppreventer--assertion-monitor).

@@ -225,6 +225,11 @@ for v in snapshot status; do
 done
 ok "snapshot and status leave state.json untouched" "$([ -z "$written" ] && echo 1 || echo 0)" "wrote:$written"
 
+# `toggle` with nothing resident exits 1, stderr non-empty, stdout empty.
+$BIN toggle >"$J" 2>"$E"; rc=$?
+ok "toggle exits 1 with empty stdout when nothing is resident" \
+   "$([ "$rc" = 1 ] && [ ! -s "$J" ] && [ -s "$E" ] && echo 1 || echo 0)" "rc=$rc out=$(cat "$J") err=$(cat "$E")"
+
 rm -f "$J" "$E" "$ST"
 echo "  status: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 else
@@ -248,13 +253,13 @@ got=$(grep -Eo '"key":"[^"]+","title":"[^"]+"' "$J" | tr '\n' ' ')
 dflt=$(plutil -extract defaultPreset raw -o - gifs/presets.json)
 ok "keys, titles, order and default match presets.json" \
    "$([ -n "$want" ] && [ "$want" = "$got" ] && grep -q "\"default\":\"$dflt\"" "$J" && echo 1 || echo 0)" "want [$want] got [$got]"
-# A read-only verb takes nothing: exit 1, reason on stderr, stdout left empty for the parser.
+# A read-only / signal verb takes nothing: exit 1, reason on stderr, stdout left empty for the parser.
 bad=""
-for v in snapshot status presets; do
+for v in snapshot status presets toggle; do
   $BIN $v --display value >"$J" 2>"$E"; rc=$?
   { [ "$rc" = 1 ] && [ ! -s "$J" ] && [ -s "$E" ]; } || bad="$bad $v(rc=$rc)"
 done
-ok "snapshot/status/presets refuse a companion flag with stdout empty" "$([ -z "$bad" ] && echo 1 || echo 0)" "bad:$bad"
+ok "snapshot/status/presets/toggle refuse a companion flag with stdout empty" "$([ -z "$bad" ] && echo 1 || echo 0)" "bad:$bad"
 rm -f "$J" "$E"
 echo "  presets: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 else
@@ -418,6 +423,20 @@ wait $app
 ck "target exit releases the hold and ends the intent" '"enabled" : false' \
    "$([ -z "$held" ] && grep -q 'bound_pid=0' "$ERR" && cat "$ST")"
 
+# --allow-display-sleep (R41): opt-in caffeinate -i, persisted, flag/env override, invalid degrades to -di.
+rm -f "$ST"; arm --keep-awake on --allow-display-sleep on
+                                         ck "allow-display-sleep on spawns -i" "-i -w" "$(echo "$CHILD" | grep -v -- '-di')"
+arm --keep-awake on;                     ck "allow-display-sleep restored from state" "-i -w" "$(echo "$CHILD" | grep -v -- '-di')"
+arm --keep-awake on --allow-display-sleep off
+                                         ck "allow-display-sleep off restores -di" "-di -w" "$CHILD"
+rm -f "$ST"
+CO_AWAKE_ALLOW_DISPLAY_SLEEP=on CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac \
+  CO_AWAKE_EXIT_AFTER=1.5 $BIN --no-update-check --keep-awake on >/dev/null 2>"$ERR" & app=$!
+sleep 0.5; env_child=$(child_of $app); wait $app
+                                         ck "CO_AWAKE_ALLOW_DISPLAY_SLEEP env spawns -i" "-i -w" "$(echo "$env_child" | grep -v -- '-di')"
+rm -f "$ST"; arm --keep-awake on --allow-display-sleep bogus
+                                         ck "bad --allow-display-sleep warns and degrades to -di" "Unrecognized --allow-display-sleep" "$(echo "$CHILD" | grep -q -- '-di -w' && cat "$ERR")"
+
 # An unwritable state location must not cost the user the feature.
 mkdir -p tmp/qa-ro && chmod 500 tmp/qa-ro
 CO_AWAKE_STATE_FILE="$PWD/tmp/qa-ro/s.json" CO_AWAKE_EXIT_AFTER=2.0 $BIN \
@@ -474,6 +493,14 @@ bt "empty env != a value"             0   env CO_AWAKE_BATTERY_THRESHOLD= $BIN
 # The state file is untrusted input: an out-of-range value is clamped on its own restore path.
 printf '{"version":1,"settings":{"batteryThreshold":999}}' > "$SF"
 bt "out-of-range file value clamped"  1   $BIN
+# Opt-in Keep Awake policy flags (R43/R44) survive the single-writer rewrite.
+printf '{"version":1,"settings":{"pauseKeepAwakeInLowPowerMode":true,"keepAwakeOnExternalDisplay":true}}' > "$SF"
+CO_AWAKE_STATE_FILE="$SF" CO_AWAKE_EXIT_AFTER=0.4 $BIN --no-update-check --keep-awake off >/dev/null 2>&1; rc=$?
+if [ "$rc" = 0 ] && grep -q '"pauseKeepAwakeInLowPowerMode" : true' "$SF" && grep -q '"keepAwakeOnExternalDisplay" : true' "$SF"; then
+  echo "  PASS [Low Power Mode and external-display policy flags preserved in state.json]"; pass=$((pass+1))
+else
+  echo "  FAIL [policy flags preserved in state.json] rc=$rc state=$(cat "$SF" 2>/dev/null | tr -d '\n')"; fail=$((fail+1))
+fi
 rm -f "$SF"
 echo "  settings persistence: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
@@ -681,6 +708,20 @@ sk "a second start with a setting exits 1 and changes nothing" \
 out=$(CO_AWAKE_EXIT_AFTER=3 $BIN 2>&1); rc=$?
 sk "a bare second start exits 1, still one instance" \
    "$([ "$rc" = 1 ] && [ "$(count)" = 1 ] && echo 1 || echo 0)" "rc=$rc count=$(count) out=$out"
+# `toggle` (R42): SIGUSR1 flips Keep Awake on and back off on the live instance.
+twant="{\"action\":\"toggled\",\"pid\":$app}"
+tout=$($BIN toggle 2>/dev/null); trc=$?; sleep 0.6
+tchild_on=$(child_of $app)
+tstat_on=$(CO_AWAKE_STATE_FILE="$SK/state.json" $BIN status 2>/dev/null)
+sk "toggle arms Keep Awake on the live instance via SIGUSR1" \
+   "$([ "$trc" = 0 ] && [ "$tout" = "$twant" ] && [ -n "$tchild_on" ] && echo "$tstat_on" | grep -q '"active":true' && echo 1 || echo 0)" \
+   "rc=$trc out=$tout child=$tchild_on status=$tstat_on"
+tout2=$($BIN toggle 2>/dev/null); trc2=$?; sleep 0.6
+tchild_off=$(child_of $app)
+tstat_off=$(CO_AWAKE_STATE_FILE="$SK/state.json" $BIN status 2>/dev/null)
+sk "second toggle disarms Keep Awake on the live instance" \
+   "$([ "$trc2" = 0 ] && [ "$tout2" = "$twant" ] && [ -z "$tchild_off" ] && echo "$tstat_off" | grep -q '"active":false' && echo 1 || echo 0)" \
+   "rc=$trc2 out=$tout2 child=$tchild_off status=$tstat_off"
 wait $app
 # a booting instance must never adopt a YOUNGER process of its own name as the resident.
 rm -rf "$SK"; mkdir -p "$SK"

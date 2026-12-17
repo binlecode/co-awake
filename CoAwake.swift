@@ -323,6 +323,7 @@ private enum Restarter {
         loadSourceKey: String,
         displayArgument: String,
         batteryThresholdPercent: Int,
+        allowDisplaySleep: Bool,
         keepAwakeIndefinite: Bool,
         keepAwakeBoundPID: pid_t?
     ) -> [String] {
@@ -331,6 +332,7 @@ private enum Restarter {
         args += ["--load-source", loadSourceKey]
         args += ["--display", displayArgument]
         args += ["--battery-threshold", batteryThresholdPercent <= 0 ? "off" : String(batteryThresholdPercent)]
+        args += ["--allow-display-sleep", allowDisplaySleep ? "on" : "off"]
         if keepAwakeIndefinite { args += ["--keep-awake", "on"] }
         // A pid binding is forwarded for the mirror-image reason the persisted one is dropped: an
         // in-app restart does not reboot the Mac, so the monitored job is still running and its pid
@@ -677,6 +679,12 @@ private enum MenuTitle {
     // progress on a known thing rather than an unexplained wait — it can run for a minute.
     static func building(_ tag: String) -> String { "Building \(tag)…" }
 
+    static let keepAwakeAllowDisplaySleep = "Allow Display Sleep"
+    static let keepAwakeAllowDisplaySleepTooltip =
+        "Use caffeinate -i so the display can sleep while the Mac stays awake. On Apple Silicon, the Mac may still sleep after the display turns off."
+    static let keepAwakePauseInLowPowerMode = "Pause in Low Power Mode"
+    static let keepAwakeOnExternalDisplay = "Keep Awake with External Display"
+
     // Keep Awake's battery release threshold.
     static let batteryThresholdPrefix = "Battery Release Threshold"
     static func batteryThreshold(_ suffix: String) -> String { "\(batteryThresholdPrefix): \(suffix)" }
@@ -815,6 +823,7 @@ private enum MenuTitle {
     static func batteryCriticalReason(_ percent: Double) -> String {
         String(format: "battery critical (%.0f%%)", percent)
     }
+    static let lowPowerModeReason = "Low Power Mode"
     static let thermalReason = "Mac is too warm"
 }
 
@@ -1137,20 +1146,35 @@ private enum KeepAwakeLaunchOption {
 // since overheating is genuinely transient and holding the Mac awake through it is a hardware risk,
 // not a preference.
 private enum KeepAwakeSuspension: Equatable {
+    enum OverridableKind: Equatable {
+        case batteryLow
+        case lowPowerMode
+    }
+
     case batteryLow(percent: Double)
     case batteryCritical(percent: Double)
+    case lowPowerMode
     case thermal
 
-    // Whether an explicit arm-anyway gesture is allowed to ignore this.
-    var isOverridable: Bool {
-        if case .batteryLow = self { return true }
-        return false
+    // Which overridable policy this suspension belongs to, or nil when non-overridable.
+    // Tracking the kind (not a single boolean) ensures an override granted for low battery never
+    // silently bypasses Low Power Mode if enabled later, and vice versa.
+    var overridableKind: OverridableKind? {
+        switch self {
+        case .batteryLow: return .batteryLow
+        case .lowPowerMode: return .lowPowerMode
+        case .batteryCritical, .thermal: return nil
+        }
     }
+
+    // Whether an explicit arm-anyway gesture is allowed to ignore this.
+    var isOverridable: Bool { overridableKind != nil }
 
     var reasonText: String {
         switch self {
         case .batteryLow(let percent): return MenuTitle.batteryLowReason(percent)
         case .batteryCritical(let percent): return MenuTitle.batteryCriticalReason(percent)
+        case .lowPowerMode: return MenuTitle.lowPowerModeReason
         case .thermal: return MenuTitle.thermalReason
         }
     }
@@ -1173,6 +1197,9 @@ private struct Config {
         case status
         // `presets`: print the built-in preset registry as one JSON line and exit.
         case presets
+        // `toggle`: signal the resident instance (SIGUSR1) to toggle Keep Awake, print one JSON
+        // line, and exit. Carries no Config and takes no arguments.
+        case toggle
     }
 
     // `--preset`: a built-in preset keyword (e.g. "horse-white") or an absolute/tilde GIF path. Empty
@@ -1202,6 +1229,17 @@ private struct Config {
     // an explicit "never release on charge alone". Three states, not two — the asymmetry with `label`
     // is that here "off" is a value rather than a mode.
     let batteryThreshold: Double?
+    // Whether Keep Awake spawns `caffeinate -i` (allowing display sleep) instead of `-di`.
+    // nil = neither flag nor env given, so the saved state.json setting (or default false) stands.
+    let allowDisplaySleep: Bool?
+
+    static func parseBoolFlag(_ raw: String) -> Bool? {
+        switch raw.trimmingCharacters(in: .whitespaces).lowercased() {
+        case "on", "true", "yes", "1": return true
+        case "off", "false", "no", "0": return false
+        default: return nil
+        }
+    }
 
     // `--battery-threshold <pct|off>` / CO_AWAKE_BATTERY_THRESHOLD → a charge fraction, or
     // nil if the text is not a form we accept (the caller warns and falls back).
@@ -1235,7 +1273,7 @@ private struct Config {
     // The first argument. Omitted, or a flag, means `start`. `build` is the launcher's — it compiles
     // the source this binary was built from — and is named here only to refuse it with a pointer.
     enum Verb: String {
-        case start, status, snapshot, presets, build
+        case start, status, snapshot, presets, toggle, build
     }
 
     static func parse() -> ParseResult? {
@@ -1247,8 +1285,8 @@ private struct Config {
         }
         let verb = args.first.flatMap(Verb.init(rawValue:))
         switch verb {
-        case .status?, .snapshot?, .presets?:
-            // The query verbs take nothing. Every other argument configures a GUI none of them builds,
+        case .status?, .snapshot?, .presets?, .toggle?:
+            // The query/signal verbs take nothing. Every other argument configures a GUI none of them builds,
             // so a companion is a usage error rather than something to ignore — and it goes to stderr
             // with stdout left empty, because stdout carries the JSON line or nothing at all.
             guard args.count == 1 else {
@@ -1258,7 +1296,8 @@ private struct Config {
             switch verb {
             case .status?: return .status
             case .snapshot?: return .snapshot
-            default: return .presets
+            case .presets?: return .presets
+            default: return .toggle
             }
         case .build?:
             fputs("`build` compiles the source, so it runs through the awake launcher rather than the binary.\n", stderr)
@@ -1267,7 +1306,7 @@ private struct Config {
             args.removeFirst()
         case nil:
             if let first = args.first, !first.hasPrefix("-") {
-                fputs("Unknown command \"\(first)\". Commands: start, status, snapshot, presets, build. To choose a preset, pass --preset \(first).\n", stderr)
+                fputs("Unknown command \"\(first)\". Commands: start, status, snapshot, presets, toggle, build. To choose a preset, pass --preset \(first).\n", stderr)
                 return nil
             }
         }
@@ -1281,6 +1320,7 @@ private struct Config {
         var keepAwakeArg: String?
         var keepAwakePIDArg: String?
         var batteryThresholdArg: String?
+        var allowDisplaySleepArg: String?
         var updateCheckEnabled = true
 
         var iterator = args.makeIterator()
@@ -1311,6 +1351,9 @@ private struct Config {
             case "--battery-threshold":
                 guard let raw = value(for: arg, expected: "a whole percent (e.g. 20) or off") else { return nil }
                 batteryThresholdArg = raw
+            case "--allow-display-sleep":
+                guard let raw = value(for: arg, expected: "on or off") else { return nil }
+                allowDisplaySleepArg = raw
             case "--no-update-check":
                 updateCheckEnabled = false
             case "--foreground":
@@ -1339,6 +1382,7 @@ private struct Config {
         keepAwakeArg = fromEnvironment(keepAwakeArg, "CO_AWAKE_KEEP_AWAKE")
         keepAwakePIDArg = fromEnvironment(keepAwakePIDArg, "CO_AWAKE_KEEP_AWAKE_PID")
         batteryThresholdArg = fromEnvironment(batteryThresholdArg, "CO_AWAKE_BATTERY_THRESHOLD")
+        allowDisplaySleepArg = fromEnvironment(allowDisplaySleepArg, "CO_AWAKE_ALLOW_DISPLAY_SLEEP")
 
         // One instance per user: with one already resident, `start` refuses and changes nothing. The
         // login item runs this binary directly (no launcher guard), so this check is its singleton.
@@ -1425,6 +1469,16 @@ private struct Config {
             }
         }
 
+        var allowDisplaySleep: Bool?
+        if let raw = allowDisplaySleepArg?.trimmingCharacters(in: .whitespaces), !raw.isEmpty {
+            if let parsed = parseBoolFlag(raw) {
+                allowDisplaySleep = parsed
+            } else {
+                fputs("Unrecognized --allow-display-sleep \"\(raw)\"; using the default off (-di). Expected on or off.\n", stderr)
+                allowDisplaySleep = false
+            }
+        }
+
         return .config(
             Config(
                 presetOrPath: NSString(string: presetArg ?? "").expandingTildeInPath,
@@ -1434,7 +1488,8 @@ private struct Config {
                 exitAfterSeconds: exitAfterSeconds,
                 updateCheckEnabled: updateCheckEnabled,
                 keepAwake: keepAwake,
-                batteryThreshold: batteryThreshold
+                batteryThreshold: batteryThreshold,
+                allowDisplaySleep: allowDisplaySleep
             )
         )
     }
@@ -1451,7 +1506,7 @@ private struct Config {
         co-awake \(AppInfo.version) — menu-bar load monitor. Commands print one JSON line; the menu is for people.
 
         Usage: \(bin) [start] [settings] [launch options]
-               \(bin) status | snapshot | presets | build
+               \(bin) status | snapshot | presets | toggle | build
 
         Commands:
           start      (default) Start in the menu bar. With an instance already running it exits 1
@@ -1459,6 +1514,7 @@ private struct Config {
           status     Is an instance running, and is it holding the Mac awake (pid, keep_awake)
           snapshot   Every hardware reading, physical units; a reading this Mac lacks is an absent key
           presets    The built-in presets (key, title) and the default
+          toggle     Toggle Keep Awake on the running instance via SIGUSR1 (exits 1 if not running)
           build      Compile if the source is newer than the binary; safe while an instance runs
 
         Settings (applied at launch):
@@ -1468,6 +1524,9 @@ private struct Config {
                                        Reader that drives the animation (default cpu)
           --keep-awake <off|on|dur>    Hold the Mac awake: on, or a window like 30m, 2h, 1h30m (max \(Tuning.keepAwakeMaxHours)h)
           --keep-awake-pid <pid>       Hold the Mac awake until that process exits; wins over --keep-awake
+          --allow-display-sleep <on|off>
+                                       Use caffeinate -i instead of -di so the display can sleep (default off;
+                                       on Apple Silicon the Mac may still sleep after the display turns off)
           --battery-threshold <pct|off>
                                        Release Keep Awake at this charge on battery (default \(pct(Tuning.batteryLowThresholdDefault)), \(pct(Tuning.batteryThresholdMin))-\(pct(Tuning.batteryThresholdMax)));
                                        at \(pct(Tuning.batteryCriticalThreshold))% or below it always releases
@@ -1482,6 +1541,7 @@ private struct Config {
           \(bin) --preset ~/Pictures/cat.gif --display trace
           \(bin) --keep-awake 2h                     # start holding the Mac awake for 2h
           long-job.sh & \(bin) --keep-awake-pid $!
+          \(bin) toggle                              # flip Keep Awake on the running instance
           \(bin) status | jq -e .running
           \(bin) snapshot | jq .temp_c
         """ + "\n"
@@ -1500,17 +1560,17 @@ private struct Config {
 // is resident, so it is fatal: guessing
 // "nobody" could stack a second instance, guessing "somebody" could drop the launch.
 private enum ResidentInstance {
-    static func pid() -> pid_t? {
+    static func pid(failureAction: String = "Nothing was started.") -> pid_t? {
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
         guard let ownStart = ProcessProbe.startTimeval(of: getpid()) else {
-            fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. Nothing was started.\n", stderr)
+            fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. \(failureAction)\n", stderr)
             exit(1)
         }
         do {
             return try ProcessProbe.oldestMatch(ownName, startedBefore: ownStart)?.pid
         } catch {
-            fputs("co-awake: could not read the process table, so cannot tell whether an instance is resident. Nothing was started.\n", stderr)
+            fputs("co-awake: could not read the process table, so cannot tell whether an instance is resident. \(failureAction)\n", stderr)
             exit(1)
         }
     }
@@ -1554,6 +1614,10 @@ private struct PersistedState: Codable {
         var loadSource: String?
         // Preset keyword or GIF path
         var preset: String?
+        // Opt-in Keep Awake policies (all default false when absent).
+        var allowDisplaySleep: Bool?
+        var pauseKeepAwakeInLowPowerMode: Bool?
+        var keepAwakeOnExternalDisplay: Bool?
     }
     var version: Int
     var keepAwake: KeepAwake?
@@ -3552,6 +3616,7 @@ private final class SleepPreventer {
     private static let caffeinatePath = "/usr/bin/caffeinate"
     private var process: Process?
     private(set) var isEnabled = false          // the user's toggle (intent)
+    private(set) var allowDisplaySleep = false  // false = `-di`, true = `-i`
     var isRunning: Bool { process != nil }      // whether caffeinate is actually spawned right now
     // The child's pid, so SleepAssertionMonitor can exclude OUR assertion from the "other holders" list.
     var childPID: pid_t? { process?.processIdentifier }
@@ -3565,6 +3630,7 @@ private final class SleepPreventer {
     var onWindowExpired: (() -> Void)?
 
     func setEnabled(_ on: Bool) { isEnabled = on }  // caller then drives applyConditions()
+    func setAllowDisplaySleep(_ allow: Bool) { allowDisplaySleep = allow }
 
     // Spawn iff the user wants it AND no condition suspends it; otherwise kill. Idempotent.
     // `remaining` is the timed window's balance (nil = indefinite, no `-t`): a respawn after a
@@ -3573,10 +3639,10 @@ private final class SleepPreventer {
         if isEnabled && !suspend { spawn(remaining: remaining) } else { kill() }
     }
 
-    // Replace a running child so it picks up a new window. `spawn` is a no-op while a child exists —
-    // which is what makes a tint change free — but the `-t` value is baked in at spawn time, so
-    // *changing the window* has to restart the process. No-op when nothing is running: the caller's
-    // applyConditions() then does the spawn (or leaves it suspended).
+    // Replace a running child so it picks up a new window or flag mode (`-i` vs `-di`). `spawn` is a
+    // no-op while a child exists — which is what makes a tint change free — but `-t` and `-d` are baked
+    // in at spawn time, so changing either has to restart the process. No-op when nothing is running:
+    // the caller's applyConditions() then does the spawn (or leaves it suspended).
     func restartForNewWindow(remaining: TimeInterval?) {
         guard isRunning else { return }
         kill()
@@ -3589,7 +3655,7 @@ private final class SleepPreventer {
             fputs("SleepPreventer: \(Self.caffeinatePath) is not available; cannot prevent sleep.\n", stderr)
             return
         }
-        var arguments = ["-di"]
+        var arguments = [allowDisplaySleep ? "-i" : "-di"]
         // `-t <secs>` IS the timed release: caffeinate drops the assertion and exits on its own when
         // the window elapses, so the app needs no timer of its own. Floored at 1s — `-t 0` would
         // assert indefinitely, the opposite of what an already-elapsed window means.
@@ -4151,12 +4217,25 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // supply it, since reader sampling is active-only and Battery usually isn't the driving source.
     private var batteryState: (onBattery: Bool, percent: Double)?
     private var batteryRunLoopSource: CFRunLoopSource?
-    // An explicit user gesture to keep the Mac awake despite a low battery. Set only by menu
-    // gestures that arm (a window row, the first row, Option-click) — deliberately NOT by --keep-awake or the restored
-    // window, both of which fire with nobody present, which is the same stale-flag risk that already
-    // keeps an *indefinite* saved window from being restored. Memory-only for the same reason: a
-    // relaunch is a fresh decision, so this never reaches state.json.
-    private var keepAwakeBatteryOverride = false
+    // An explicit user gesture to keep the Mac awake despite an overridable suspension (low battery
+    // or Low Power Mode). Set only by interactive arm gestures (menu rows, Option-click, `awake toggle`)
+    // — deliberately NOT by --keep-awake, a restored window, or external-display auto-arm, all of which
+    // fire unattended. Stores the overridden kind so a battery-low override never silently bypasses
+    // Low Power Mode if enabled later (and vice versa). Memory-only: never reaches state.json.
+    private var keepAwakeOverriddenKind: KeepAwakeSuspension.OverridableKind?
+    // Opt-in Keep Awake policies persisted in PersistedState.Settings (all default false).
+    private var keepAwakeAllowDisplaySleep = false
+    private var pauseKeepAwakeInLowPowerMode = false
+    private var keepAwakeOnExternalDisplay = false
+    // True iff the current Keep Awake hold was auto-armed by an external display connect (never
+    // persisted). Any explicit user arm or disarm clears it so unplugging a monitor never drops a
+    // manual timed/PID/indefinite hold.
+    private var keepAwakeArmedByExternalDisplay = false
+    // SIGUSR1 receiver for `awake toggle`: invokes toggleKeepAwakeQuick() on the main actor.
+    private var toggleSignalSource: DispatchSourceSignal?
+    private var keepAwakeAllowDisplaySleepItem: NSMenuItem!
+    private var keepAwakePauseLowPowerItem: NSMenuItem!
+    private var keepAwakeExternalDisplayItem: NSMenuItem!
     // The charge fraction at or below which keep-awake releases on battery — the live sleep policy,
     // read by keepAwakeSuspension. Starts at Tuning.batteryLowThresholdDefault; the CLI/env and the
     // state file relocate it at launch (applyLaunchBatteryThresholdState), and a later step adds the
@@ -4364,14 +4443,16 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             self.clearKeepAwakeBinding()
             // The gesture is spent with the window it authorized. Without this, a later arm from a
             // non-gesture path (a restored window) would inherit an override nobody granted it.
-            self.keepAwakeBatteryOverride = false
+            self.keepAwakeOverriddenKind = nil
+            self.keepAwakeArmedByExternalDisplay = false
             self.refreshKeepAwakeSelectionState()
             self.updateKeepAwakeBar()
             self.persistState()   // the window is spent; don't resume it on the next launch
         }
-        // Before startBatteryMonitoring(), so the very first suspension is computed against the
-        // requested threshold rather than the default. See applyLaunchBatteryThresholdState().
+        // Before startBatteryMonitoring() and applyLaunchKeepAwakeState(), so the very first
+        // suspension and spawn use the resolved threshold and policy flags rather than defaults.
         applyLaunchBatteryThresholdState()
+        applyLaunchKeepAwakePolicyState()
         refreshBatteryThresholdSelectionState()   // after the resolve above, or the menu shows the default
         // MUST precede applyLaunchKeepAwakeState(): arming reads `batteryState` to decide whether a
         // condition suspends the window, and this is what populates it. Registered later in this
@@ -4380,8 +4461,15 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // notification (minutes, at a charge where minutes matter).
         startBatteryMonitoring()
         applyLaunchKeepAwakeState()
+        // Auto-arm on external display if opted in, unless the caller explicitly passed `--keep-awake off`.
+        if case .off = config.keepAwake {
+            // Explicit off at launch suppresses initial external-display auto-arm.
+        } else {
+            syncExternalDisplayKeepAwake(persist: false)
+        }
         refreshKeepAwakeSelectionState()
         refreshUpdateStatus()
+        startToggleSignalMonitor()
 
         if !loadFrames(from: activeGifPath) {
             showStartupErrorAndQuit("Failed to decode GIF at: \(activeGifPath)")
@@ -4414,6 +4502,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             MainActor.assumeIsolated {
                 self?.applySizing()
                 self?.renderCurrentFrame()
+                self?.syncExternalDisplayKeepAwake(persist: true)
             }
         }
 
@@ -4544,6 +4633,26 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         keepAwakeSubmenu.addItem(keepAwakeStatusItem)
 
         keepAwakeSubmenu.addItem(NSMenuItem.separator())
+        keepAwakeAllowDisplaySleepItem = makeSelectionItem(
+            MenuTitle.keepAwakeAllowDisplaySleep,
+            action: #selector(toggleAllowDisplaySleep)
+        )
+        keepAwakeAllowDisplaySleepItem.toolTip = MenuTitle.keepAwakeAllowDisplaySleepTooltip
+        keepAwakeSubmenu.addItem(keepAwakeAllowDisplaySleepItem)
+
+        keepAwakePauseLowPowerItem = makeSelectionItem(
+            MenuTitle.keepAwakePauseInLowPowerMode,
+            action: #selector(togglePauseInLowPowerMode)
+        )
+        keepAwakeSubmenu.addItem(keepAwakePauseLowPowerItem)
+
+        keepAwakeExternalDisplayItem = makeSelectionItem(
+            MenuTitle.keepAwakeOnExternalDisplay,
+            action: #selector(toggleKeepAwakeOnExternalDisplay)
+        )
+        keepAwakeSubmenu.addItem(keepAwakeExternalDisplayItem)
+
+        keepAwakeSubmenu.addItem(NSMenuItem.separator())
         keepAwakeSubmenu.addItem(makeBatteryThresholdMenuItem())
 
         keepAwakeMenuItem.submenu = keepAwakeSubmenu
@@ -4593,9 +4702,12 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             NSWorkspace.shared.notificationCenter.removeObserver(reduceMotionObserver)
             self.reduceMotionObserver = nil
         }
-        // Dispatch source: cancel() (not removeObserver) — its own lifecycle.
+        // Dispatch sources: cancel() (not removeObserver) — their own lifecycle.
         memoryPressureSource?.cancel()
         memoryPressureSource = nil
+        toggleSignalSource?.setEventHandler(handler: nil)
+        toggleSignalSource?.cancel()
+        toggleSignalSource = nil
 
         // Save before the kill below: intent survives a quit, so a window still running when the app
         // exits (or when the machine reboots under it) is resumed — minus the downtime — next launch.
@@ -4859,9 +4971,12 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             loadSourceKey: activeLoadSource.key,
             displayArgument: displayMode.rawValue,
             batteryThresholdPercent: Int((keepAwakeBatteryThreshold * Tuning.percentScale).rounded()),
-            // Bound and indefinite are exclusive: without the pid check a binding would restart as a
-            // plain `--keep-awake on`, i.e. a hold with no stopping condition at all.
-            keepAwakeIndefinite: sleepPreventer.isEnabled && keepAwakeDeadline == nil && keepAwakeBoundPID == nil,
+            allowDisplaySleep: keepAwakeAllowDisplaySleep,
+            // Bound, display-auto-armed, and indefinite are exclusive: without the pid check a
+            // binding would restart as a plain `--keep-awake on`; a display-auto-armed hold
+            // re-arms itself from state.json if the external display is still connected.
+            keepAwakeIndefinite: sleepPreventer.isEnabled && keepAwakeDeadline == nil
+                && keepAwakeBoundPID == nil && !keepAwakeArmedByExternalDisplay,
             // Gated on intent for the same reason as the line above: a restart must not re-arm a hold
             // the user turned off, and a pid outlives the intent that bound it.
             keepAwakeBoundPID: sleepPreventer.isEnabled
@@ -5574,9 +5689,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // clock time is only meaningful next to the name it belongs to.
         let foreignUntil: Date?
 
-        // Keyed on the DISPLAY, not on idle sleep: this app spawns `-di` precisely because an idle-only
-        // assertion doesn't survive the display going down (the system follows it), so idle-alone is not
-        // evidence the Mac stays awake. Our own child always holds both.
+        // Foreign holds are keyed on the DISPLAY assertion (an idle-only foreign assertion is
+        // reported as partial because the Mac may still sleep when the display turns off). Our own
+        // running child always reads as held (default `-di`, or opt-in `-i` when Allow Display Sleep
+        // is enabled, where the user explicitly chose idle-only).
         var isHeld: Bool { ownRunning || foreignDisplayHeld }
         // Something holds idle sleep but nothing holds the display — the case the row must NOT report as
         // held awake, because the Mac can still sleep.
@@ -5650,6 +5766,9 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
             item.state = selected ? .on : .off
         }
         keepAwakeProcessItem.state = (enabled && boundLabel != nil) ? .on : .off
+        keepAwakeAllowDisplaySleepItem.state = keepAwakeAllowDisplaySleep ? .on : .off
+        keepAwakePauseLowPowerItem.state = pauseKeepAwakeInLowPowerMode ? .on : .off
+        keepAwakeExternalDisplayItem.state = keepAwakeOnExternalDisplay ? .on : .off
 
         // Three things can be true at once — keep-awake is on, a window is armed, a condition has it
         // paused. `enabled` is intent; the pause comes from the effective suspension, so an honored
@@ -5825,6 +5944,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
               // 0 rather than an absent field when nothing is bound, so a shell can assert the release
               // (bound_pid going 0) and not merely the arm.
               + " bound_pid=\(keepAwakeBoundPID ?? 0)"
+              + " display_sleep=\(keepAwakeAllowDisplaySleep ? "allow" : "prevent")"
               + " bar=\(bar) tint=\(tint) row=\"\(hold.rowText)\"\n", stderr)
     }
 
@@ -6469,7 +6589,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         if sleepPreventer.isEnabled { sleepPreventer.setEnabled(false) }
         clearKeepAwakeWindow()   // Off ends any armed window too
         clearKeepAwakeBinding()  // …and any process it was waiting on
-        keepAwakeBatteryOverride = false   // Off withdraws the arm-anyway gesture with the intent
+        keepAwakeOverriddenKind = nil   // Off withdraws the arm-anyway gesture with the intent
+        keepAwakeArmedByExternalDisplay = false
     }
 
     // The quick toggle behind both the Option-click and the root menu's first row. Deliberately a
@@ -6507,36 +6628,32 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
 
     // Arm a window (or clear it, for .indefinite) and engage Keep Awake. Picking a duration while it's
     // off turns it on with the current tint — arming and enabling are one gesture.
-    private func armKeepAwake(with duration: KeepAwakeDuration, isUserGesture: Bool = true) {
+    private func armKeepAwake(with duration: KeepAwakeDuration, isUserGesture: Bool = true, persist: Bool = true) {
         clearKeepAwakeBinding()   // a clock replaces an event: the two windows are exclusive
+        keepAwakeArmedByExternalDisplay = false
         keepAwakeSelectedDuration = duration
         keepAwakeDeadline = duration.seconds.map { Date(timeIntervalSinceNow: $0) }
         syncKeepAwakeDeadlineTimer()
         if !sleepPreventer.isEnabled { sleepPreventer.setEnabled(true) }
-        // Picking a duration from the menu is an explicit arm — honor it despite a low battery, which
-        // is otherwise the case where arming appears to work and silently does nothing. The launch path
-        // passes false: --keep-awake and a restored window both fire with nobody present to decide.
-        if isUserGesture { grantKeepAwakeBatteryOverrideIfOffered() }
+        // Picking a duration from the menu is an explicit arm — honor it despite an overridable
+        // suspension (low battery or Low Power Mode), which is otherwise the case where arming
+        // appears to work and silently does nothing. Unattended launch/auto-arm paths pass false.
+        if isUserGesture { grantKeepAwakeSuspensionOverrideIfOffered() }
         // A child already running carries the OLD window's `-t`, so it has to be replaced.
         sleepPreventer.restartForNewWindow(remaining: keepAwakeRemainingSeconds)
         updateSleepPrevention()
         updateDisplaySlot()
         syncKeepAwakeCountdownTicker()
-        persistState()
+        if persist { persistState() }
     }
 
-    // Grant the battery override iff an overridable condition is actually in force right now. The
-    // override answers a specific question — "the battery is low, still keep it awake?" — and that
-    // question is only ever *asked* while keep-awake reads paused for a low battery. So this covers
-    // both arming while already low and re-affirming while paused (clicking the row that is already
-    // ticked, which would otherwise be a no-op at exactly the moment the user is reacting to it).
-    //
-    // Deliberately does NOT grant on an arm at a healthy charge: if the battery later crosses the
-    // threshold, keep-awake pauses and *says why*, and the user can answer then. Granting up front
-    // would bank a drain override against a question nobody put to them — and would behave differently
-    // on AC than on battery for the very same click.
-    private func grantKeepAwakeBatteryOverrideIfOffered() {
-        if effectiveKeepAwakeSuspension?.isOverridable == true { keepAwakeBatteryOverride = true }
+    // Grant the suspension override iff an overridable condition is actually in force right now.
+    // Deliberately does NOT grant when no suspension applies: if a condition later trips,
+    // keep-awake pauses and says why, and the user can answer then.
+    private func grantKeepAwakeSuspensionOverrideIfOffered() {
+        if let kind = effectiveKeepAwakeSuspension?.overridableKind {
+            keepAwakeOverriddenKind = kind
+        }
     }
 
     // Ends a timed window at its deadline even while a condition has caffeinate paused, so no window
@@ -6580,12 +6697,13 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // other's state — a timed window and an event-ended one cannot both be armed.
     private func armKeepAwake(boundTo pid: pid_t, name: String? = nil, isUserGesture: Bool = true) {
         clearKeepAwakeWindow()   // no deadline, so no countdown and no duration row marked
+        keepAwakeArmedByExternalDisplay = false
         keepAwakeBoundPID = pid
         keepAwakeBoundProcessName = name ?? ProcessProbe.name(of: pid)
         if !sleepPreventer.isEnabled { sleepPreventer.setEnabled(true) }
-        // Same rule as the duration rows: a click is an explicit arm and outweighs a low battery, while
-        // the launch path passes false — --keep-awake-pid can be in a script that runs unattended.
-        if isUserGesture { grantKeepAwakeBatteryOverrideIfOffered() }
+        // Same rule as the duration rows: a click is an explicit arm and outweighs an overridable
+        // suspension, while the launch path passes false — --keep-awake-pid can run unattended.
+        if isUserGesture { grantKeepAwakeSuspensionOverrideIfOffered() }
         startKeepAwakeProcessMonitor(pid: pid)
         // A child already running carries the previous window's `-t`; an event-ended hold must have
         // none, so the child has to be replaced rather than left to expire on someone else's clock.
@@ -6633,7 +6751,8 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         guard keepAwakeBoundPID == pid else { return }
         clearKeepAwakeBinding()
         sleepPreventer.setEnabled(false)
-        keepAwakeBatteryOverride = false   // the gesture is spent with the hold it authorized
+        keepAwakeOverriddenKind = nil       // the gesture is spent with the hold it authorized
+        keepAwakeArmedByExternalDisplay = false
         updateSleepPrevention()             // kills caffeinate, re-tints the bar, refreshes the group
         persistState()                      // the binding is over; nothing to carry forward
     }
@@ -6700,7 +6819,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
                 displayMode: displayMode.rawValue,
                 batteryThreshold: keepAwakeBatteryThreshold,
                 loadSource: activeLoadSource.key,
-                preset: activePreset?.key ?? activeGifPath
+                preset: activePreset?.key ?? activeGifPath,
+                allowDisplaySleep: keepAwakeAllowDisplaySleep,
+                pauseKeepAwakeInLowPowerMode: pauseKeepAwakeInLowPowerMode,
+                keepAwakeOnExternalDisplay: keepAwakeOnExternalDisplay
             )
         )
         guard let url = StateStore.fileURL else { return }
@@ -6763,6 +6885,53 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         }
         guard let saved = StateStore.load()?.settings?.batteryThreshold else { return }
         keepAwakeBatteryThreshold = Tuning.clampedBatteryThreshold(saved)
+    }
+
+    private func applyLaunchKeepAwakePolicyState() {
+        let saved = StateStore.load()?.settings
+        keepAwakeAllowDisplaySleep = config.allowDisplaySleep ?? saved?.allowDisplaySleep ?? false
+        sleepPreventer.setAllowDisplaySleep(keepAwakeAllowDisplaySleep)
+        pauseKeepAwakeInLowPowerMode = saved?.pauseKeepAwakeInLowPowerMode ?? false
+        keepAwakeOnExternalDisplay = saved?.keepAwakeOnExternalDisplay ?? false
+    }
+
+    // SIGUSR1 receiver for `awake toggle`: ignores the default fatal signal disposition before
+    // attaching a libdispatch signal source on the main queue.
+    private func startToggleSignalMonitor() {
+        signal(SIGUSR1, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
+        source.setEventHandler { [self] in
+            MainActor.assumeIsolated { self.toggleKeepAwakeQuick() }
+        }
+        source.activate()
+        toggleSignalSource = source
+    }
+
+    // Uses CGGetOnlineDisplayList (not NSScreen.screens) so hardware-mirrored external displays are
+    // still detected as external rather than collapsed into the built-in mirror master.
+    private static func hasExternalDisplay() -> Bool {
+        var displayCount: UInt32 = 0
+        guard CGGetOnlineDisplayList(0, nil, &displayCount) == .success, displayCount > 0 else {
+            return false
+        }
+        var displays = [CGDirectDisplayID](repeating: 0, count: Int(displayCount))
+        guard CGGetOnlineDisplayList(displayCount, &displays, &displayCount) == .success else {
+            return false
+        }
+        return displays.prefix(Int(displayCount)).contains { CGDisplayIsBuiltin($0) == 0 }
+    }
+
+    private func syncExternalDisplayKeepAwake(persist: Bool) {
+        let externalConnected = Self.hasExternalDisplay()
+        if keepAwakeOnExternalDisplay && externalConnected {
+            guard !sleepPreventer.isEnabled else { return }
+            armKeepAwake(with: .indefinite, isUserGesture: false, persist: persist)
+            keepAwakeArmedByExternalDisplay = true
+        } else if keepAwakeArmedByExternalDisplay {
+            disarmKeepAwake()
+            updateSleepPrevention()
+            if persist { persistState() }
+        }
     }
 
     // Launch-time Keep Awake, in precedence order: an explicit --keep-awake wins, otherwise a window
@@ -6845,9 +7014,35 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         let clamped = Tuning.clampedBatteryThreshold(fraction)
         guard clamped != keepAwakeBatteryThreshold else { return }
         keepAwakeBatteryThreshold = clamped
-        keepAwakeBatteryOverride = false
+        if keepAwakeOverriddenKind == .batteryLow { keepAwakeOverriddenKind = nil }
         updateSleepPrevention()
         refreshBatteryThresholdSelectionState()
+        persistState()
+    }
+
+    @objc
+    private func toggleAllowDisplaySleep() {
+        keepAwakeAllowDisplaySleep.toggle()
+        sleepPreventer.setAllowDisplaySleep(keepAwakeAllowDisplaySleep)
+        // `-i` vs `-di` is baked at spawn time, so respawn an active child to pick up the change.
+        sleepPreventer.restartForNewWindow(remaining: keepAwakeRemainingSeconds)
+        updateSleepPrevention()
+        persistState()
+    }
+
+    @objc
+    private func togglePauseInLowPowerMode() {
+        pauseKeepAwakeInLowPowerMode.toggle()
+        if keepAwakeOverriddenKind == .lowPowerMode { keepAwakeOverriddenKind = nil }
+        updateSleepPrevention()
+        persistState()
+    }
+
+    @objc
+    private func toggleKeepAwakeOnExternalDisplay() {
+        keepAwakeOnExternalDisplay.toggle()
+        syncExternalDisplayKeepAwake(persist: false)
+        refreshKeepAwakeSelectionState()
         persistState()
     }
 
@@ -7024,23 +7219,25 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         updateSleepPrevention()                 // unguarded (always applies keep-awake conditions)
     }
 
-    // Conditions under which we kill caffeinate even while the user's toggle is on. Deliberately
-    // minimal: battery critically low (unattended drain protection) and serious/critical thermal
-    // (fighting sleep while overheating makes it worse). NOT triggered by memory pressure (sleep
-    // costs negligible RAM) or Low Power Mode (a performance policy, not a sleep policy — battery-low
-    // already guards drain). Note caffeinate now holds the display awake too (`-di`), so the
-    // battery-low guard matters more than under the old idle-only behavior.
-    //
-    // Thermal is checked BEFORE battery: both can hold at once, and a too-warm Mac is the more urgent
-    // thing to report. Battery reports the tighter band first so the row never says "low" at 4%.
+    // Conditions under which we kill caffeinate even while the user's toggle is on. Precedence:
+    //   1. thermal (.serious/.critical) — hardware protection, non-overridable
+    //   2. batteryCritical (<= 5% on battery) — hard floor, non-overridable (Red Line 6)
+    //   3. lowPowerMode (opt-in) — overridable by explicit user arm gesture
+    //   4. batteryLow (<= configured threshold on battery) — overridable
     private var keepAwakeSuspension: KeepAwakeSuspension? {
         let t = ProcessInfo.processInfo.thermalState
         if t == .serious || t == .critical { return .thermal }
+        if let batteryState, batteryState.onBattery {
+            let fraction = batteryState.percent / Tuning.percentScale
+            if fraction <= Tuning.batteryCriticalThreshold {
+                return .batteryCritical(percent: batteryState.percent)
+            }
+        }
+        if pauseKeepAwakeInLowPowerMode && ProcessInfo.processInfo.isLowPowerModeEnabled {
+            return .lowPowerMode
+        }
         guard let batteryState, batteryState.onBattery else { return nil }
         let fraction = batteryState.percent / Tuning.percentScale
-        if fraction <= Tuning.batteryCriticalThreshold {
-            return .batteryCritical(percent: batteryState.percent)
-        }
         // The live setting, not the default: this band is the part the user can relocate. At
         // Tuning.batteryThresholdOff (0) the band is gone entirely — a real charge never sits at or
         // below zero, and 0% itself is already claimed by the critical floor above.
@@ -7055,18 +7252,19 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // an honored override is consistently reflected rather than showing as paused-but-running.
     private var effectiveKeepAwakeSuspension: KeepAwakeSuspension? {
         guard let suspension = keepAwakeSuspension else { return nil }
-        if keepAwakeBatteryOverride && suspension.isOverridable { return nil }
+        if let kind = suspension.overridableKind, kind == keepAwakeOverriddenKind { return nil }
         return suspension
     }
 
     private func updateSleepPrevention() {
-        // Crossing the critical floor retires the override for good: at that point the user's
-        // "do it anyway" has been honored as far as it safely can be, and leaving the flag set would
-        // silently re-engage keep-awake if the charge ticked back up to 6% without them asking again.
-        if case .batteryCritical = keepAwakeSuspension { keepAwakeBatteryOverride = false }
-        // Plugged in → the override is moot. Clear it so a later unplug at 15% doesn't inherit a
-        // stale "yes" from a decision made in a different power context.
-        if let batteryState, !batteryState.onBattery { keepAwakeBatteryOverride = false }
+        // Retire any override once its condition clears or is replaced by a different condition
+        // (including crossing the 5% critical floor or plugging into AC): an override granted for
+        // one condition never carries over into a later or stricter one.
+        let currentSuspension = keepAwakeSuspension
+        if currentSuspension == nil
+            || currentSuspension?.overridableKind != keepAwakeOverriddenKind {
+            keepAwakeOverriddenKind = nil
+        }
 
         sleepPreventer.applyConditions(
             suspend: effectiveKeepAwakeSuspension != nil,
@@ -7558,7 +7756,24 @@ case .presets:
     }
     FileHandle.standardOutput.write(Data(line.utf8))
     exit(0)
+case .toggle:
+    // Signal-only toggle: locates the oldest resident instance started before us (never a
+    // concurrent transient `status`/`snapshot`) and sends SIGUSR1. No NSApplication, no state write.
+    guard let pid = ResidentInstance.pid(failureAction: "Nothing was toggled.") else {
+        fputs("co-awake: not running; start it with `awake` first.\n", stderr)
+        exit(1)
+    }
+    guard kill(pid, SIGUSR1) == 0 else {
+        let msg = String(cString: strerror(errno))
+        fputs("co-awake: failed to signal pid \(pid): \(msg)\n", stderr)
+        exit(1)
+    }
+    FileHandle.standardOutput.write(Data("{\"action\":\"toggled\",\"pid\":\(pid)}\n".utf8))
+    exit(0)
 case .config(let config):
+    // Ignore default SIGUSR1 termination before NSApplication boots so an early `awake toggle`
+    // can never kill a booting instance before startToggleSignalMonitor() attaches its source.
+    signal(SIGUSR1, SIG_IGN)
     let app = NSApplication.shared
     let delegate = CoAwakeApp(config: config)
     app.delegate = delegate

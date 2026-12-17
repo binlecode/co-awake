@@ -9,16 +9,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 co-awake is a CLI-launched app; the surface that MAJOR / MINOR / PATCH bumps apply to is:
 
-- **Launcher CLI** — the commands `start` (the default), `status`, `snapshot`, `presets` and
+- **Launcher CLI** — the commands `start` (the default), `status`, `snapshot`, `presets`, `toggle` and
   `build`; the flags `--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`,
-  `--battery-threshold`, `--no-update-check`, `--foreground`, `-h` / `--help`; and the `--load-source` and `--display` keyword sets.
+  `--allow-display-sleep`, `--battery-threshold`, `--no-update-check`, `--foreground`, `-h` / `--help`; and the `--load-source` and `--display` keyword sets.
 - **The `start` reply** — `{"action":"started","pid":N,"log":"<path>"}` and its exit codes.
+- **The `toggle` reply** — `{"action":"toggled","pid":N}` and its exit codes.
 - **The `snapshot` schema** — its `v` contract version, and the meaning of every key it emits.
 - **The `status` schema** — the meaning of every key it emits, and which keys are absent when.
 - **The `presets` schema** — `default`, and each preset's `key` and `title`.
 - **Environment variables** — `CO_AWAKE_PRESET`, `CO_AWAKE_LOAD_SOURCE`,
   `CO_AWAKE_DISPLAY`, `CO_AWAKE_KEEP_AWAKE`,
-  `CO_AWAKE_KEEP_AWAKE_PID`,
+  `CO_AWAKE_KEEP_AWAKE_PID`, `CO_AWAKE_ALLOW_DISPLAY_SLEEP`,
   `CO_AWAKE_BATTERY_THRESHOLD`, `CO_AWAKE_LOG_FILE`, and the debug/QA hooks
   `CO_AWAKE_EXIT_AFTER`, `CO_AWAKE_FORCE_UNAVAILABLE`,
   `CO_AWAKE_FORCE_BATTERY`, `CO_AWAKE_STATE_FILE`,
@@ -34,6 +35,14 @@ Internal implementation details (Swift types, `Tuning` constants, file structure
 of the public API and may change in any release.
 
 ## [Unreleased]
+
+## [4.3.0] - 2026-12-17
+
+### Added
+- **Allow Display Sleep (`R41`):** opt-in `Keep Awake For ▸ Allow Display Sleep`, CLI `--allow-display-sleep on|off`, and `CO_AWAKE_ALLOW_DISPLAY_SLEEP` switch Keep Awake from `caffeinate -di` (default) to `caffeinate -i` so the display can sleep while the Mac stays awake. Toggling while active respawns the child; persisted in `state.json` (`settings.allowDisplaySleep`).
+- **Signal-only `awake toggle` (`R42`):** sends `SIGUSR1` to the resident instance (oldest match started before the caller) to flip Keep Awake through the same `toggleKeepAwakeQuick()` path as Option-click and the first menu row, replying `{"action":"toggled","pid":N}` (exit 1 with empty stdout when not running or given companion arguments).
+- **Pause in Low Power Mode (`R43`):** opt-in `Keep Awake For ▸ Pause in Low Power Mode` (persisted in `state.json` as `settings.pauseKeepAwakeInLowPowerMode`) pauses Keep Awake while macOS Low Power Mode is active and auto-resumes when it turns off; overridable by an explicit user arm gesture, while thermal and the 5% battery floor remain non-overridable.
+- **Keep Awake with External Display (`R44`):** opt-in `Keep Awake For ▸ Keep Awake with External Display` (persisted in `state.json` as `settings.keepAwakeOnExternalDisplay`) uses `CGGetOnlineDisplayList` (handling both extended and hardware-mirrored external displays) to auto-arm Keep Awake on connect and release on disconnect without cancelling manually armed holds.
 
 ## [4.2.0] - 2026-12-17
 

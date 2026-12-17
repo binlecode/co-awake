@@ -16,15 +16,15 @@ Shared guidance for Claude Code and coding agents working in this repository.
 
 1. 🔴 **单文件无包架构（Unbundled Swift）**：业务逻辑集中于 `CoAwake.swift`，零外部依赖，由 `swiftc -O -strict-concurrency=complete` 编译；绝不引入 Xcode 项目、SwiftPM (`Package.swift`) 或 CocoaPods。类均标注 `@MainActor`，构建保持零警告。
 2. 🔴 **原子重命名编译（Atomic Rename）**：启动器 `build` 必须先编译至临时路径再通过 `mv`（`rename(2)`）原子替换目标二进制；严禁原地覆盖 Mach-O 文件，否则破坏运行中进程的内存分页导致当场崩溃。
-3. 🔴 **单例分流与探测（Singleton Guard）**：`start` 路径的单例探测（`pgrep -U "$(id -u)"`）必须严格在 `compile_if_stale` 之前执行；`build` 与只读查询（`snapshot`/`status`/`presets`/`--help`）按 `docs/ARCHITECTURE.md` §2 直接分流，不参与单例互斥。
+3. 🔴 **单例分流与探测（Singleton Guard）**：`start` 路径的单例探测（`pgrep -U "$(id -u)"`）必须严格在 `compile_if_stale` 之前执行；`build` 与只读/信号命令（`snapshot`/`status`/`presets`/`toggle`/`--help`）按 `docs/ARCHITECTURE.md` §2 直接分流，不参与单例互斥。
 4. 🔴 **真实二进制、一用例一契约（Real Binary, One Contract per Test）**：`tests/qa.sh` 是唯一测试套件，必须驱动真实二进制检验副作用；严禁在测试中复制业务代码类型或以替身（fake）代替被测行为，替身用例一律删除（持有真实系统资源的外部夹具如 `tests/hold-assertion.swift` 不算替身）；每个用例守护一条具名契约（Public API 或本节红线），说不出守护哪条契约的用例删除。测试钩子只用无侵入环境变量（详见 `docs/ARCHITECTURE.md` §11.3）：
    - `FORCE_THERMAL` 仅供显示层，**严禁回流自限流与功耗判定**；
    - `LOG_*` 只允许读取并打印，**严禁回写被测状态**；
    - 手动 GUI 验证必须指定独立 `CO_AWAKE_STATE_FILE`，严禁污染真实用户配置。
-5. 🔴 **无特权只读遥测与纯用户态（Unprivileged & Read-Only）**：遥测仅限公开或无特权的 Mach / IOKit / SMC 接口，严禁请求 root，严禁通过 `pmset` 篡改系统全局电源配置；Keep Awake 仅通过绑定自身 PID 的 `caffeinate -di -w <pid>` 实现，保证异常退出时内核自动回收。
+5. 🔴 **无特权只读遥测与纯用户态（Unprivileged & Read-Only）**：遥测仅限公开或无特权的 Mach / IOKit / SMC 接口，严禁请求 root，严禁通过 `pmset` 篡改系统全局电源配置；Keep Awake 仅通过绑定自身 PID 的 `caffeinate -di -w <pid>`（或开启 Allow Display Sleep 时的 `-i -w <pid>`）实现，保证异常退出时内核自动回收。
 6. 🔴 **5% 硬件电池底线不可逾越**：电量 ≤ 5% 时强制释放 Keep Awake，任何 CLI 参数、状态恢复或菜单操作均严禁绕过此硬底线。
 7. 🔴 **状态持久化单写者模型**：`state.json` 只能由 `persistState()` 统一驱动（代码形态强制：`StateStore` 无写方法，勿重新加回），禁止在局部 observer 或高频采样循环中自行写盘。
-8. 🔴 **动词 CLI 与单一输出契约**：首参只放动词（`start`·`status`·`snapshot`·`presets`·`build`）；输出只有一份 Schema，字段自带物理单位，缺读数一律缺键（不补 0 或 null）；严禁新增兼容别名或双前缀回退。
+8. 🔴 **动词 CLI 与单一输出契约**：首参只放动词（`start`·`status`·`snapshot`·`presets`·`toggle`·`build`）；输出只有一份 Schema，字段自带物理单位，缺读数一律缺键（不补 0 或 null）；严禁新增兼容别名或双前缀回退。
 9. 🔴 **脚本兼容性**：启动器与周边脚本必须严格保证 `/bin/bash` 3.2 与 macOS 原生 `/bin/zsh` 兼容性。
 10. 🔴 **本机安装只经 GitHub 升级（Release-First）**：严禁从工作区覆盖 `~/.local/share/co-awake`，本地常驻升级与活进程验真见 `ADLC.md` §5。
 
@@ -49,6 +49,7 @@ Shared guidance for Claude Code and coding agents working in this repository.
 ./awake snapshot                 # 单行 JSON 快照（物理单位），随即退出；无 GUI / 无 state.json / 无编译
 ./awake status                   # 单行 JSON：是否有常驻实例、Keep Awake 状态
 ./awake presets                  # 单行 JSON：内置预设
+./awake toggle                   # 向常驻实例发送 SIGUSR1 切换 Keep Awake（无实例时 exit 1）
 ./awake --help                   # 唯一 help 由二进制生成，不列预设
 
 # 编译与无启动检查

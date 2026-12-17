@@ -208,11 +208,14 @@
 ## 菜单地图（点击状态栏图标）
 
 ```
-  Start Keep Awake                         <- 首行：一键开关（= Option-click）
+  Start Keep Awake                         <- 首行：一键开关（= Option-click / awake toggle）
     (开启后变为 Stop Keep Awake · 29:58 left / · until claude (41293) exits / · paused)
   Keep Awake For  >  30 minutes / 1 hour / 2 hours / 4 hours / 8 hours
                      Until turned off / Until a process exits…
                      (倒计时与结束钟点，或暂停原因；仅在需要时出现)
+                     Allow Display Sleep               <- 可选：改用 caffeinate -i（允许熄屏）
+                     Pause in Low Power Mode           <- 可选：低电量模式下暂停防休眠
+                     Keep Awake with External Display  <- 可选：外接显示器接入时自动开启
                      Battery Release Threshold: 20%  >  10% / 15% / 20% / 30% / Never
   Mac held awake — <谁> / Idle sleep held… / Nothing holding sleep   <- 整机此刻是否被持有、被谁持有（只读）
       <进程> (display) / <进程> (idle ×2) …   <- 每个持有睡眠断言的其他进程一行，不设上限；持显示者在前，其余按字母
@@ -242,12 +245,16 @@
 | 图标底部连续实色条 | 本应用正在持有，Mac 不会因空闲睡眠 |
 | 图标旁倒计时 `29:58` | 定时窗口剩余时间；「直到关闭」或绑定进程的持有没有倒计时 |
 | 色条变淡且中间断开 | 不是本应用，是别的进程（如你自己跑的 `caffeinate`）在持有 —— 本应用的 `Stop Keep Awake` 关不掉它；是谁见菜单 `Keep Awake For ▸` 下方那几行 |
-| 色条更淡、中间断开 + 首行带 `· paused` | 已开启但暂时让出：电量低于阈值、电量 ≤ 5%、或机器过热；原因写在 `Keep Awake For ▸` 里；条件解除后自动恢复 |
+| 色条更淡、中间断开 + 首行带 `· paused` | 已开启但暂时让出：电量低于阈值、电量 ≤ 5%、低电量模式（若已勾选）、或机器过热；原因写在 `Keep Awake For ▸` 里；条件解除后自动恢复 |
 
-**Keep Awake 的保护规则**：
+**Keep Awake 的保护与策略规则**：
+- **默认 `-di`，可选 `-i`（Allow Display Sleep）**：默认同时阻止显示器与系统空闲睡眠（`caffeinate -di`）；勾选 `Allow Display Sleep`（或启动加 `--allow-display-sleep on`）后改为 `caffeinate -i` 允许熄屏。注意：在 Apple Silicon 上仅持 `-i` 时，熄屏后系统仍可能随之休眠。
+- **终端 / 快捷键切换**：`awake toggle` 向常驻实例发送 `SIGUSR1`，走与 Option-click / 菜单首行完全相同的开关路径（同样遵守 5% 底线），未运行时 exit 1。
 - **电量阈值**（默认 20%，可设 6–100% 或 `Never`）：电池供电且低于阈值时自动暂停，接上电源自动恢复。
+- **低电量模式暂停**（可选，`Pause in Low Power Mode`）：勾选后，开启系统低电量模式时自动暂停 Keep Awake，关闭低电量模式自动恢复。
+- **外接显示器自动开启**（可选，`Keep Awake with External Display`）：勾选后，接入外接显示器（含镜像屏）自动开启防休眠，拔掉自动释放；若已手动开启定时/进程/常开持有，拔掉显示器不会误关手动持有。
 - **5% 硬底线**：电量 ≤ 5% 无条件释放，任何设置、菜单操作、命令行参数都绕不过去。
-- **低电量下手动开启**：点菜单首行、选时长或 Option-click 开启，会覆盖阈值暂停（仅本次会话，不持久化），但仍止于 5%。命令行 `--keep-awake` 不享有这个覆盖，因为它可能写在开机自启里、没人在场判断。
+- **低电量 / 低电量模式下手动开启**：点菜单首行、选时长、Option-click 或 `awake toggle` 开启，会覆盖当前这项可覆盖暂停（仅本次会话，不持久化），但仍止于 5% 且不会跨条件生效。命令行 `--keep-awake` 与外接显示器自动开启不享有这个覆盖，因为它们可能在无人在场时触发。
 - **过热暂停不可覆盖**。
 - **暂停不顺延**：定时窗口按墙上时钟算，暂停期间照样倒计时，恢复后不补时间。
 - **重启后恢复**：未到期的定时窗口按剩余时间恢复；已到期的不恢复（包括暂停期间过期的）；「直到关闭」不恢复（没有终点的持有会在每次重启后悄悄让 Mac 不睡）；绑定进程的持有不恢复。
