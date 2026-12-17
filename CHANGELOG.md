@@ -11,9 +11,8 @@ co-awake is a CLI-launched app; the surface that MAJOR / MINOR / PATCH bumps app
 
 - **Launcher CLI** — the commands `start` (the default), `status`, `snapshot`, `presets` and
   `build`; the flags `--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`,
-  `--battery-threshold`, `--no-update-check`, `--foreground`, `-h` / `--help`; the `--load-source` and `--display` keyword sets; and
-  which flags are settings (applied live) versus launch-only.
-- **The `start` reply** — `{"action":"started"|"forwarded"|"unchanged","pid":N}` and its exit codes.
+  `--battery-threshold`, `--no-update-check`, `--foreground`, `-h` / `--help`; and the `--load-source` and `--display` keyword sets.
+- **The `start` reply** — `{"action":"started","pid":N,"log":"<path>"}` and its exit codes.
 - **The `snapshot` schema** — its `v` contract version, and the meaning of every key it emits.
 - **The `status` schema** — the meaning of every key it emits, and which keys are absent when.
 - **The `presets` schema** — `default`, and each preset's `key` and `title`.
@@ -35,6 +34,17 @@ Internal implementation details (Swift types, `Tuning` constants, file structure
 of the public API and may change in any release.
 
 ## [Unreleased]
+
+## [4.1.0] - 2026-12-17
+
+Forwarding removal. **Semver exception (Master ruling 2026-12-15):** this changes the Public API `start` reply and exit codes, which the rule above makes MAJOR; it ships as a MINOR by explicit decision. Later releases follow the rule.
+
+### Removed
+- Runtime intent forwarding: `start` with an instance already running no longer applies its settings to it. The `forwarded` and `unchanged` replies, the `intents/` spool beside `state.json`, the `SIGUSR1` handling, the launcher-to-binary `CO_AWAKE_FORWARD_ONLY` protocol and its private exit 3 are gone.
+
+### Changed
+- `start` beside a running instance (launcher or binary, with or without flags) exits 1 with one stderr line naming its pid and changes nothing. Change a running instance from its menu, or quit and restart it with flags.
+- A second login-item start beside a running instance exits 1 instead of replying `unchanged`.
 
 ## [4.0.0] - 2026-12-15
 

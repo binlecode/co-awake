@@ -11,8 +11,8 @@
 #   gui       §3 launch lifecycle · §3a Keep Awake battery conditions · §3b settings persistence ·
 #             §3c label slot geometry · §3d other sleep assertions · §3e machine sleep-hold state ·
 #             §3f Keep Awake launch arming · §3g animation driver & display modes ·
-#             §3i kernel thermal pressure · §3j `status` live · §3k idempotent `start` ·
-#             §3l unknown preset keyword · §3m expired-while-paused window ·
+#             §3i kernel thermal pressure · §3j `status` live · §3k `start` refused beside a live instance ·
+#             §3l unknown preset keyword ·
 #             §5 reader readouts · §4 error paths. These boot NSApplication + create an NSStatusItem, so
 #             they need an active WindowServer (GUI) session. Fine on a logged-in Mac; best-effort on
 #             hosted runners.
@@ -73,7 +73,6 @@ record_host_state() {
     if [ -d "$host_app_support/$d" ]; then
       echo -n "$d:dir "
       [ -f "$host_app_support/$d/state.json" ] && stat -f "%m %z" "$host_app_support/$d/state.json" || echo "no-state"
-      [ -d "$host_app_support/$d/intents" ] && (ls -1 "$host_app_support/$d/intents" 2>/dev/null | tr "\n" "," || true) || echo "no-intents"
     else
       echo "$d:absent"
     fi
@@ -105,8 +104,6 @@ $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejecte
 # A value flag with no value exits 1 before launching; bounded, so a broken parser fails instead of hanging.
 CO_AWAKE_EXIT_AFTER=2 $BIN --battery-threshold >/dev/null 2>&1; chk "a value flag with no value" 1 $?
 $BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
-# The launcher's forward-only run with nobody resident answers with the private status 3 and boots nothing.
-CO_AWAKE_FORWARD_ONLY=1 $BIN --display value >/dev/null 2>&1; chk "forward-only with nobody resident" 3 $?
 # Presets are data: `presets` lists them, and the help names none.
 leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do
   $BIN --help 2>&1 | grep -qw -- "$k" && printf ' %s' "$k"; done)
@@ -736,46 +733,23 @@ sk "a departed instance reports running:false, not its stale intent" \
 rm -f "$SS"
 echo "  status (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# With an instance up, `start` changes it instead of adding a second one.
-section "§3k idempotent start against a live instance [gui — needs WindowServer]"
+# With an instance up, `start` refuses: exit 1, nothing changed, still one instance.
+section "§3k start against a live instance [gui — needs WindowServer]"
 pass=0; fail=0
 SK="$PWD/tmp/qa-start-live"; rm -rf "$SK"; mkdir -p "$SK"
 export CO_AWAKE_STATE_FILE="$SK/state.json" CO_AWAKE_FORCE_BATTERY=100:ac
-setting(){ plutil -extract "$1" raw -o - "$SK/state.json" 2>/dev/null; }
 count(){ pgrep -U "$(id -u)" -f "${BIN##*/}( |$)" | wc -l | tr -d ' '; }
 CO_AWAKE_EXIT_AFTER=12 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
 sleep 2
-# Expected lines built first: bash 3.2 splits an escaped quote inside "$(…)" into separate words.
-forwarded="{\"action\":\"forwarded\",\"pid\":$app}"; unchanged="{\"action\":\"unchanged\",\"pid\":$app}"
-out=$($BIN --display value 2>/dev/null); rc=$?; sleep 0.6
-sk "a setting reaches the running instance" \
-   "$([ "$rc" = 0 ] && [ "$out" = "$forwarded" ] && [ "$(setting settings.displayMode)" = value ] && echo 1 || echo 0)" \
-   "rc=$rc out=$out displayMode=$(setting settings.displayMode)"
-out=$($BIN 2>/dev/null); rc=$?
-sk "no settings: unchanged, and still one instance" \
-   "$([ "$rc" = 0 ] && [ "$out" = "$unchanged" ] && [ "$(count)" = 1 ] && echo 1 || echo 0)" "rc=$rc out=$out count=$(count)"
-# All or nothing: a launch-only flag is refused, and the setting beside it is not applied either.
-before=$(md5 -q "$SK/state.json")
-$BIN --no-update-check --display trace >/dev/null 2>&1; rc=$?; sleep 0.6
-sk "a launch-only flag is refused and nothing changes" \
-   "$([ "$rc" = 1 ] && [ "$(md5 -q "$SK/state.json")" = "$before" ] && echo 1 || echo 0)" "rc=$rc"
-# Strict where a launch degrades: a bad value is refused before anything is spooled or signalled.
-$BIN --load-source bogus >/dev/null 2>&1; rc=$?; $BIN --display bogus >/dev/null 2>&1; rcd=$?
-sk "a bad value is refused before anything is sent" \
-   "$([ "$rc" = 1 ] && [ "$rcd" = 1 ] && [ -z "$(ls -A "$SK/intents" 2>/dev/null)" ] && echo 1 || echo 0)" "rc=$rc spool=$(ls -A "$SK/intents" 2>/dev/null)"
-# Three forwards at once: each owns its spool file, so none can overwrite another's.
-$BIN --display trace >/dev/null 2>&1 & f1=$!; $BIN --keep-awake 30m >/dev/null 2>&1 & f2=$!
-$BIN --battery-threshold 30 >/dev/null 2>&1 & f3=$!; wait $f1 $f2 $f3; sleep 0.8
-sk "concurrent forwards all land" \
-   "$([ "$(setting settings.displayMode)" = trace ] && [ "$(setting keepAwake.enabled)" = true ] && awk -v t="$(setting settings.batteryThreshold)" 'BEGIN{exit !(t+0 > 0.299 && t+0 < 0.301)}'  && echo 1 || echo 0)" \
-   "display=$(setting settings.displayMode) keepAwake=$(setting keepAwake.enabled) threshold=$(setting settings.batteryThreshold)"
-wait $app
-# A forward that lands while the instance is still booting.
-rm -rf "$SK"; mkdir -p "$SK"
-CO_AWAKE_EXIT_AFTER=4 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
-sleep 0.05; $BIN --display value >/dev/null 2>&1; sleep 2
-sk "a forward into a booting instance is applied, and it survives" \
-   "$(kill -0 $app 2>/dev/null && [ "$(setting settings.displayMode)" = value ] && echo 1 || echo 0)" "displayMode=$(setting settings.displayMode)"
+before=$(md5 -q "$SK/state.json" 2>/dev/null)
+# Bounded: a broken refusal would otherwise boot a second GUI with no exit window.
+err=$(CO_AWAKE_EXIT_AFTER=3 $BIN --display value 2>&1 >/dev/null); rc=$?; sleep 0.6
+sk "a second start with a setting exits 1 and changes nothing" \
+   "$([ "$rc" = 1 ] && echo "$err" | grep -q 'already running' && [ "$(md5 -q "$SK/state.json" 2>/dev/null)" = "$before" ] && [ "$(count)" = 1 ] && echo 1 || echo 0)" \
+   "rc=$rc count=$(count) err=$err"
+out=$(CO_AWAKE_EXIT_AFTER=3 $BIN 2>&1); rc=$?
+sk "a bare second start exits 1, still one instance" \
+   "$([ "$rc" = 1 ] && [ "$(count)" = 1 ] && echo 1 || echo 0)" "rc=$rc count=$(count) out=$out"
 wait $app
 # a booting instance must never adopt a YOUNGER process of its own name as the resident.
 rm -rf "$SK"; mkdir -p "$SK"
@@ -789,10 +763,9 @@ if case "$(state_of $app)" in T*) true ;; *) false ;; esac \
    && case "$(state_of $young)" in T*) true ;; *) false ;; esac \
    && ps -p $young -o comm= 2>/dev/null | grep -q "${BIN##*/}\$"; then
   kill -CONT $app; sleep 3
-  spool=$(ls -A "$SK/intents" 2>/dev/null)
-  sk "a booting instance does not forward to a younger process of its own name (R32)" \
-     "$(kill -0 $app 2>/dev/null && [ -z "$spool" ] && echo 1 || echo 0)" \
-     "victim alive=$(kill -0 $app 2>/dev/null && echo yes || echo no) spool=$spool"
+  sk "a booting instance does not take a younger process of its own name for a resident (R32)" \
+     "$(kill -0 $app 2>/dev/null && echo 1 || echo 0)" \
+     "victim alive=$(kill -0 $app 2>/dev/null && echo yes || echo no)"
 else
   echo "  NOTE [R32 case could not freeze both processes (victim=$(state_of $app) young=$(state_of $young)); not observed]"
   kill -CONT $app 2>/dev/null
@@ -803,7 +776,7 @@ export CO_AWAKE_STATE_FILE="$QA_DEFAULT_STATE"; unset CO_AWAKE_FORCE_BATTERY
 rm -rf "$SK"
 echo "  start (live): passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# Unknown preset: cold start degrades to the default (persisted); a forward exits 1 and changes nothing.
+# Unknown preset: cold start degrades to the default, persisted.
 section "§3l unknown preset keyword [gui — needs WindowServer]"
 pass=0; fail=0
 RP="$PWD/tmp/qa-unknown-preset"; rm -rf "$RP"; mkdir -p "$RP"
@@ -812,38 +785,8 @@ err=$(CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=3 $BIN --no-updat
 sk "cold-start unknown keyword falls back to the default preset, persisted" \
    "$([ "$rc" = 0 ] && echo "$err" | grep -q 'not a known preset' && [ "$(preset)" = horse-white ] && echo 1 || echo 0)" \
    "rc=$rc persisted=$(preset) err=$err"
-rm -rf "$RP"; mkdir -p "$RP"
-CO_AWAKE_STATE_FILE="$RP/state.json" CO_AWAKE_EXIT_AFTER=5 $BIN --no-update-check --preset horse-black >/dev/null 2>&1 & app=$!
-sleep 2
-err=$(CO_AWAKE_STATE_FILE="$RP/state.json" $BIN --preset no-such-preset 2>&1 >/dev/null); rc=$?
-alive=$(kill -0 $app 2>/dev/null && echo 1 || echo 0)
-spool=$(ls -A "$RP/intents" 2>/dev/null)
-wait $app; exit_rc=$?
-sk "forwarding an unknown keyword exits 1 and leaves the instance's preset alone" \
-   "$([ "$rc" = 1 ] && [ "$alive" = 1 ] && [ "$exit_rc" = 0 ] && echo "$err" | grep -q 'presets' && [ -z "$spool" ] && [ "$(preset)" = horse-black ] && echo 1 || echo 0)" \
-   "rc=$rc alive=$alive exit_rc=$exit_rc spool=$spool persisted=$(preset) err=$err"
 rm -rf "$RP"
 echo "  unknown preset: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
-
-# A paused timed window keeps running out.
-section "§3m expired-while-paused window [gui — needs WindowServer]"
-pass=0; fail=0
-MS="$PWD/tmp/qa-expired-paused"; rm -rf "$MS"; mkdir -p "$MS"
-msset(){ plutil -extract "$1" raw -o - "$MS/state.json" 2>/dev/null; }
-# 15% on battery is under the default 20% band, so the CLI arm is paused from the start.
-CO_AWAKE_STATE_FILE="$MS/state.json" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=15 \
-  $BIN --no-update-check --keep-awake 3s >/dev/null 2>&1 & app=$!
-sleep 5
-before=$(msset keepAwake.enabled)
-CO_AWAKE_STATE_FILE="$MS/state.json" $BIN --battery-threshold 10 >/dev/null 2>&1; rc=$?
-after=""
-for _ in 1 2 3 4 5 6 7 8 9 10; do after=$(msset keepAwake.enabled); [ "$after" = false ] && break; sleep 0.5; done
-sk "past the deadline while paused the intent stays on; clearing the pause ends it, instance alive" \
-   "$([ "$before" = true ] && [ "$rc" = 0 ] && [ "$after" = false ] && kill -0 $app 2>/dev/null && echo 1 || echo 0)" \
-   "before=$before rc=$rc after=$after"
-kill $app 2>/dev/null; wait $app 2>/dev/null
-rm -rf "$MS"
-echo "  expired-while-paused: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # --- §4 Error paths [gui] --------------------------------------------------
 section "§4 error paths (fast, no modal) [gui — needs WindowServer]"
@@ -943,12 +886,12 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # If the victim is gone this launches a fresh, unbounded instance: record it so cleanup stops it.
   record_started "$out"
   case "$out" in
-    *"\"action\":\"forwarded\",\"pid\":$victim}"*) echo "  PASS second start forwards to the running instance" ;;
-    *) echo "  FAIL second start (want forwarded to $victim, got: $out)"; total_fail=$((total_fail+1)) ;;
+    *"already running"*) echo "  PASS second start refused beside the running instance" ;;
+    *) echo "  FAIL second start (want already running, got: $out)"; total_fail=$((total_fail+1)) ;;
   esac
   [ "$(stat -f %m CoAwake)" = "$before" ] \
-    && echo "  PASS forwarding start did not compile" \
-    || { echo "  FAIL forwarding start rebuilt the binary (guard runs after the compile)"; total_fail=$((total_fail+1)); }
+    && echo "  PASS refused start did not compile" \
+    || { echo "  FAIL refused start rebuilt the binary (guard runs after the compile)"; total_fail=$((total_fail+1)); }
   # Bounded: a broken refusal would otherwise run a foreground app with no exit window and hang the gate.
   out=$(CO_AWAKE_EXIT_AFTER=5 ./awake --foreground 2>&1); rc=$?
   [ "$rc" = 1 ] \

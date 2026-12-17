@@ -88,7 +88,7 @@ compile_if_stale() {
 main() {
   local script_dir launcher_path
   local launch_detached=1
-  local log_file pid arg rc log_json
+  local log_file pid arg log_json
   local -a passthrough_args existing_pids
 
   launcher_path="$(resolve_script_path)"
@@ -158,25 +158,9 @@ main() {
   # *my* menu bar", and the menu bar is per-session.
   existing_pids=($(pgrep -U "$(id -u)" -f "/CoAwake( |$)" || true))
   if [[ ${#existing_pids[@]} -gt 0 ]]; then
-    # `start` is idempotent: with an instance up, the settings go to it instead of a second one.
-    # No compile on this path — the resident process is the previous build, and the binary on disk
-    # was built from it. --foreground has no live meaning, so it is refused rather than dropped.
-    if (( ! launch_detached )); then
-      print -u2 "$APP_CMD_NAME: --foreground only takes effect when an instance starts, and one is running (PID: ${existing_pids[*]}). Quit it first. Nothing was changed."
-      exit 1
-    fi
-    if [[ ! -x "$swift_bin" ]]; then
-      print -u2 "$APP_CMD_NAME: an instance is running but there is no binary to reach it with; build one with \`$APP_CMD_NAME build\`."
-      exit 2
-    fi
-    # Run as a child, not exec'd: exit 3 means the instance pgrep saw is gone by the time the binary
-    # looked, and the launch below is then the right answer rather than a GUI attached to this shell.
-    rc=0
-    CO_AWAKE_BIN_NAME="$APP_CMD_NAME" CO_AWAKE_FORWARD_ONLY=1 \
-      "$swift_bin" start "${passthrough_args[@]}" || rc=$?
-    if (( rc != 3 )); then
-      exit $rc
-    fi
+    # One instance per user: with one up, `start` refuses and changes nothing, with no compile.
+    print -u2 "$APP_CMD_NAME: already running (PID: ${existing_pids[*]}). Change settings from its menu, or quit it first. Nothing was changed."
+    exit 1
   fi
 
   # A failed build launches nothing: a fallback would run an unsigned, unguarded process.

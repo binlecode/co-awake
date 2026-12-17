@@ -43,7 +43,7 @@ Shared guidance for Claude Code and coding agents working in this repository.
 ## 常用命令速查
 
 ```bash
-# 启动与运行（首参是动词，缺省即 start；start 幂等）
+# 启动与运行（首参是动词，缺省即 start；已有实例时 start exit 1、什么都不改）
 ./awake                          # start：后台脱离终端运行
 ./awake --foreground             # 前台运行（查看 stderr / print 输出）；已有实例时报错
 ./awake snapshot                 # 单行 JSON 快照（物理单位），随即退出；无 GUI / 无 state.json / 无编译

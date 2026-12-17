@@ -53,7 +53,7 @@ printf '%s\n' "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
 </plist>" > "$PLIST"
 
 # bootout is asynchronous: wait until the job and its old process are both gone, or bootstrap races the
-# teardown and the new job exits `unchanged` beside the old binary. RunAtLoad starts the new job.
+# teardown and the new job refuses (already running, exit 1) beside the old binary. RunAtLoad starts the new job.
 old_pid="$(launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk '/^[[:space:]]*pid = / { print $3; exit }' || true)"
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 gone() { ! launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 && { [ -z "$old_pid" ] || ! kill -0 "$old_pid" 2>/dev/null; }; }

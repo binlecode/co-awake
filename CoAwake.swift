@@ -151,7 +151,7 @@ private enum UpdateChecker {
     // config entirely. `origin` is the same remote `latestRemoteTag` already reads, so the update
     // applies from wherever the check looked. Detached HEAD keeps the bare form: git's own "You are not
     // currently on a branch" is the right message, and there is no branch to pull into anyway. Pure so
-    // the decision is testable without a repo (mirrored in `tests/semver.swift`).
+    // the decision is testable without a repo.
     static func pullArguments(upstreamConfigured: Bool, branch: String?) -> [String] {
         let base = ["pull", "--ff-only"]
         guard !upstreamConfigured, let branch, !branch.isEmpty else { return base }
@@ -235,7 +235,7 @@ private enum Restarter {
     // Must match `LABEL` in scripts/install-login-item.sh — the plist that owns the login-item job.
     static let launchAgentLabel = "com.binle.coawake"
 
-    // Pure so the mapping is testable without a launchd job or a real launcher (tests/restart.swift);
+    // Pure so the mapping is testable without a launchd job or a real launcher;
     // the one impure question ("am I the agent's process?") is answered by the caller and passed in.
     static func mode(environment: [String: String], isLaunchAgentJob: Bool) -> Mode {
         if isLaunchAgentJob { return .launchAgent }
@@ -951,8 +951,8 @@ private enum ProcessProbe {
         bestMatch(needle, newest: true)
     }
 
-    // The same search with the opposite tie-break, for the forward target of `start`
-    // (IntentForwarder.residentInstance). Only candidates that started strictly before `limit` are
+    // The same search with the opposite tie-break, for the instance `start` refuses to stack
+    // beside (ResidentInstance.pid). Only candidates that started strictly before `limit` are
     // considered, judged on the same kinfo_proc entry the tie-break reads, so a younger process can
     // never win and no second read can disagree with the first.
     static func oldestMatch(_ needle: String, startedBefore limit: timeval) -> (pid: pid_t, name: String)? {
@@ -966,14 +966,6 @@ private enum ProcessProbe {
         var size = MemoryLayout<kinfo_proc>.stride
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         return info.kp_proc.p_starttime
-    }
-
-    // The same instant as a Date. Lets a pending intent be dated against the process it was sent to,
-    // so one left behind by an instance that has since exited is recognizably stale rather than
-    // applied to its successor.
-    static func startTime(of pid: pid_t) -> Date? {
-        guard let started = startTimeval(of: pid) else { return nil }
-        return Date(timeIntervalSince1970: TimeInterval(started.tv_sec) + TimeInterval(started.tv_usec) / 1_000_000)
     }
 
     private static func bestMatch(
@@ -1170,10 +1162,6 @@ private struct Config {
         case status
         // `presets`: print the built-in preset registry as one JSON line and exit.
         case presets
-        // `start` with an instance already resident: the validated request goes to that pid.
-        case forward(StateStore.RuntimeIntent, pid_t)
-        // The launcher's forward-only run found nobody left to forward to (private exit 3).
-        case residentGone
     }
 
     // `--preset`: a built-in preset keyword (e.g. "horse-white") or an absolute/tilde GIF path. Empty
@@ -1194,8 +1182,8 @@ private struct Config {
     // Default true; disabled by --no-update-check.
     let updateCheckEnabled: Bool
     // Keep Awake at launch, from --keep-awake / CO_AWAKE_KEEP_AWAKE. nil = not requested
-    // (the persisted window, if any, is restored instead). Launch-time arming only; arming an
-    // instance that is already running goes through IntentForwarder instead.
+    // (the persisted window, if any, is restored instead). Launch-time arming only; a running
+    // instance is changed from its menu.
     let keepAwake: KeepAwakeLaunchOption?
     // Keep Awake's battery release point, from --battery-threshold /
     // CO_AWAKE_BATTERY_THRESHOLD, as a charge FRACTION (0.20), already clamped. nil = neither
@@ -1283,10 +1271,6 @@ private struct Config {
         var keepAwakePIDArg: String?
         var batteryThresholdArg: String?
         var updateCheckEnabled = true
-        // Flags that configure a process as it starts and have no live counterpart. Given while an
-        // instance is resident they are refused, not dropped: dropping one would report "forwarded"
-        // for a request that was only half carried out.
-        var launchOnlyGiven: [String] = []
 
         var iterator = args.makeIterator()
         func value(for flag: String, expected: String) -> String? {
@@ -1318,7 +1302,6 @@ private struct Config {
                 batteryThresholdArg = raw
             case "--no-update-check":
                 updateCheckEnabled = false
-                launchOnlyGiven.append(arg)
             case "--foreground":
                 fputs("--foreground is a launcher flag: the binary always runs attached. Launch through awake to use it.\n", stderr)
                 return nil
@@ -1332,8 +1315,8 @@ private struct Config {
             }
         }
 
-        // Flag over env, for launch and forward alike, so both paths read one request. An empty env
-        // value is absent: `CO_AWAKE_DISPLAY=` must not read as an explicit value.
+        // Flag over env. An empty env value is absent: `CO_AWAKE_DISPLAY=` must not read as an
+        // explicit value.
         func fromEnvironment(_ current: String?, _ name: String) -> String? {
             if let current { return current }
             guard let raw = env[name], !raw.isEmpty else { return nil }
@@ -1346,23 +1329,12 @@ private struct Config {
         keepAwakePIDArg = fromEnvironment(keepAwakePIDArg, "CO_AWAKE_KEEP_AWAKE_PID")
         batteryThresholdArg = fromEnvironment(batteryThresholdArg, "CO_AWAKE_BATTERY_THRESHOLD")
 
-        // `start` is idempotent: with an instance of this binary already resident, the request becomes
-        // a change to that instance rather than a second menu-bar item.
-        if let resident = IntentForwarder.residentInstance() {
-            guard launchOnlyGiven.isEmpty else {
-                fputs("co-awake: \(launchOnlyGiven.joined(separator: ", ")) \(launchOnlyGiven.count == 1 ? "takes" : "take") effect only when an instance starts, and one is running (pid \(resident)). Quit it first. Nothing was changed.\n", stderr)
-                return nil
-            }
-            guard let intent = IntentForwarder.intent(
-                preset: presetArg, display: displayArg, loadSource: loadSourceArg,
-                keepAwake: keepAwakeArg, keepAwakePID: keepAwakePIDArg, batteryThreshold: batteryThresholdArg
-            ) else { return nil }
-            return .forward(intent, resident)
+        // One instance per user: with one already resident, `start` refuses and changes nothing. The
+        // login item runs this binary directly (no launcher guard), so this check is its singleton.
+        if let resident = ResidentInstance.pid() {
+            fputs("co-awake: already running (pid \(resident)). Change settings from its menu, or quit it first. Nothing was changed.\n", stderr)
+            return nil
         }
-        // The launcher saw an instance and asked this binary for the forward only; it has gone since.
-        // Say so with the private status, and let the launcher take the start path it skipped rather
-        // than booting a GUI attached to the caller's shell.
-        if env["CO_AWAKE_FORWARD_ONLY"] == "1" { return .residentGone }
 
         // From here on: a launch. Every value degrades rather than fails — this request can come
         // from an unattended script, and a bad value there must never cost the user the menu-bar app.
@@ -1471,14 +1443,14 @@ private struct Config {
                \(bin) status | snapshot | presets | build
 
         Commands:
-          start      (default) Start in the menu bar, or apply the settings to the instance already
-                     running. Prints {"action":"started"|"forwarded"|"unchanged","pid":N}
+          start      (default) Start in the menu bar. With an instance already running it exits 1
+                     and changes nothing; change settings from the menu or quit it first
           status     Is an instance running, and is it holding the Mac awake (pid, keep_awake)
           snapshot   Every hardware reading, physical units; a reading this Mac lacks is an absent key
           presets    The built-in presets (key, title) and the default
           build      Compile if the source is newer than the binary; safe while an instance runs
 
-        Settings (at launch, or live on the running instance):
+        Settings (applied at launch):
           --preset <key|path>          Runner GIF: a key from `presets`, or a .gif path
           --display <gif|trace|value>  Menu-bar form: animated GIF, load chart, or live reading
           --load-source <\(sources)>
@@ -1490,14 +1462,14 @@ private struct Config {
                                        at \(pct(Tuning.batteryCriticalThreshold))% or below it always releases
           Env: CO_AWAKE_<FLAG> for each (CO_AWAKE_PRESET, CO_AWAKE_DISPLAY, …); a flag wins.
 
-        Launch-only (refused while an instance is running):
+        Launch options:
           --no-update-check            Skip the release check at launch
           --foreground                 Stay attached to this shell (default: detached)
 
         Examples:
           \(bin)                                     # start with the saved settings
           \(bin) --preset ~/Pictures/cat.gif --display trace
-          \(bin) --keep-awake 2h                     # arms it now, running or not
+          \(bin) --keep-awake 2h                     # start holding the Mac awake for 2h
           long-job.sh & \(bin) --keep-awake-pid $!
           \(bin) status | jq -e .running
           \(bin) snapshot | jq .temp_c
@@ -1507,115 +1479,23 @@ private struct Config {
     }
 }
 
-// `start` against an instance that is already resident (docs/ARCHITECTURE.md § 8.4): validate the
-// request, write it to `intent.json` atomically, and wake the instance with SIGUSR1. The instance
-// applies it through the same setters the menu uses and persists it; this side never writes
-// `state.json`, so the single-writer model stands.
-private enum IntentForwarder {
-    // The resident instance is the oldest process of this binary that started BEFORE the caller.
-    // Oldest, because every transient process of the same binary (a concurrent `status`, `snapshot`,
-    // or another `start` about to forward) is younger than the menu-bar instance. Before the caller,
-    // because an instance that is itself still booting sees only such younger processes, and adopting
-    // one would forward its own launch to a process that never listens, then exit (R32).
-    //
-    // Not knowing our own start time means not knowing who is resident, so it is fatal: guessing
-    // "nobody" could stack a second instance, guessing "somebody" could drop the launch.
-    static func residentInstance() -> pid_t? {
+// The resident instance `start` refuses to stack beside: the oldest process of this binary that
+// started BEFORE the caller. Oldest, because every transient process of the same binary (a concurrent
+// `status`, `snapshot` or another `start`) is younger than the menu-bar instance. Before the caller,
+// because an instance that is itself still booting sees only such younger processes and must not
+// mistake one for a resident and exit (R32).
+//
+// Not knowing our own start time means not knowing who is resident, so it is fatal: guessing
+// "nobody" could stack a second instance, guessing "somebody" could drop the launch.
+private enum ResidentInstance {
+    static func pid() -> pid_t? {
         let ownName = ProcessProbe.name(of: getpid())
             ?? URL(fileURLWithPath: CommandLine.arguments[0]).lastPathComponent
         guard let ownStart = ProcessProbe.startTimeval(of: getpid()) else {
-            fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. Nothing was started or sent.\n", stderr)
+            fputs("co-awake: could not read this process's start time, so cannot tell whether an instance is resident. Nothing was started.\n", stderr)
             exit(1)
         }
         return ProcessProbe.oldestMatch(ownName, startedBefore: ownStart)?.pid
-    }
-
-    // Strict where the launch path is forgiving. A launch degrades a bad value to a default because a
-    // value in an unattended launch must never cost the user the app; a forward loses nothing by
-    // refusing — the running instance stays exactly as it was — and there is no reply channel from the
-    // instance, so this is the only point at which the caller can still be told.
-    static func intent(
-        preset: String?, display: String?, loadSource: String?,
-        keepAwake: String?, keepAwakePID: String?, batteryThreshold: String?
-    ) -> StateStore.RuntimeIntent? {
-        func refuse(_ message: String) -> StateStore.RuntimeIntent? {
-            fputs("co-awake: \(message). Nothing was sent to the running instance.\n", stderr)
-            return nil
-        }
-        var intent = StateStore.RuntimeIntent()
-        if let raw = display {
-            guard let mode = DisplayMode.parse(raw) else {
-                return refuse("Invalid --display \"\(raw)\"; expected gif, trace, or value")
-            }
-            intent.displayMode = mode.rawValue
-        }
-        if let raw = loadSource {
-            guard let source = LoadSource.from(key: raw) else {
-                return refuse("Unknown --load-source \"\(raw)\"; expected one of \(LoadSource.allCases.map(\.key).joined(separator: ", "))")
-            }
-            intent.loadSource = source.key
-        }
-        if let raw = keepAwake?.trimmingCharacters(in: .whitespaces) {
-            if ["off", "no", "false", "0"].contains(raw.lowercased()) {
-                intent.keepAwake = "off"
-            } else if KeepAwakeDuration.parse(raw) != nil {
-                intent.keepAwake = raw
-            } else {
-                return refuse("Invalid --keep-awake \"\(raw)\"; expected off, on, or a duration with a unit (e.g. 30m, 2h, 1h30m)")
-            }
-        }
-        if let raw = keepAwakePID?.trimmingCharacters(in: .whitespaces) {
-            guard let pid = pid_t(raw), ProcessProbe.isAlive(pid) else {
-                return refuse("--keep-awake-pid \"\(raw)\" is not a running process")
-            }
-            intent.keepAwakePID = pid
-        }
-        if let raw = batteryThreshold {
-            guard let requested = Config.parseBatteryThreshold(raw),
-                  abs(Tuning.clampedBatteryThreshold(requested) - requested) <= .ulpOfOne else {
-                return refuse("Invalid --battery-threshold \"\(raw)\"; expected off or a whole percent from \(Int(Tuning.batteryThresholdMin * Tuning.percentScale)) to \(Int(Tuning.batteryThresholdMax * Tuning.percentScale))")
-            }
-            intent.batteryThreshold = requested
-        }
-        if let raw = preset {
-            if let entry = PresetRegistry.load().entries.first(where: { $0.key == raw }) {
-                intent.preset = entry.key
-            } else {
-                // A path is made absolute HERE, against the caller's working directory: the resident
-                // process has its own, and a relative path would name a different file to it.
-                let expanded = NSString(string: raw).expandingTildeInPath
-                let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
-                let absolute = URL(fileURLWithPath: expanded, relativeTo: cwd).standardizedFileURL.path
-                guard FileManager.default.isReadableFile(atPath: absolute) else {
-                    return refuse("--preset \"\(raw)\" is neither a built-in preset (see `presets`) nor a readable file")
-                }
-                intent.preset = absolute
-            }
-        }
-        return intent
-    }
-
-    // The process exit status. The file goes in before the signal, so an instance woken by it always
-    // finds the request; one that is still booting finds it when it starts listening.
-    static func send(_ intent: StateStore.RuntimeIntent, to pid: pid_t) -> Int32 {
-        guard intent.hasChanges else {
-            print("{\"action\":\"unchanged\",\"pid\":\(pid)}")
-            return 0
-        }
-        var stamped = intent
-        stamped.sentAt = Date()
-        do {
-            try StateStore.spoolIntent(stamped)
-        } catch {
-            fputs("co-awake: could not spool the request next to the state file: \(error.localizedDescription). Nothing was sent.\n", stderr)
-            return 1
-        }
-        guard kill(pid, SIGUSR1) == 0 else {
-            fputs("co-awake: instance \(pid) exited before it could be told. Nothing was changed.\n", stderr)
-            return 1
-        }
-        print("{\"action\":\"forwarded\",\"pid\":\(pid)}")
-        return 0
     }
 }
 
@@ -1688,77 +1568,6 @@ private enum StateStore {
         ) else { return nil }
         return base.appendingPathComponent(directoryName, isDirectory: true)
                    .appendingPathComponent(fileName)
-    }
-
-    // The spool a forwarding `start` writes into: one file per request, never a shared one. Concurrent
-    // forwards each own their file, so none can overwrite another's — a single merged file would need
-    // a lock between forwarders, which this unprivileged, daemon-free path does not have. Beside the
-    // state file, so CO_AWAKE_STATE_FILE moves both together.
-    static var intentDirectoryURL: URL? {
-        fileURL?.deletingLastPathComponent().appendingPathComponent("intents", isDirectory: true)
-    }
-
-    // What a forwarding `start` hands the resident instance (IntentForwarder). Every field is a change
-    // the caller asked for, already validated; nil means "leave it as it is". `preset` is a built-in key
-    // or an absolute GIF path. `sentAt` dates the request against the receiving process's start, so a
-    // file left behind by an instance that has exited is never applied to the next one.
-    struct RuntimeIntent: Codable {
-        var version: Int? = 2
-        var sentAt: Date?
-        var displayMode: String?
-        var loadSource: String?
-        var keepAwake: String?
-        var keepAwakePID: Int32?
-        var batteryThreshold: Double?
-        var preset: String?
-
-        var hasChanges: Bool {
-            displayMode != nil || loadSource != nil || keepAwake != nil || keepAwakePID != nil
-                || batteryThreshold != nil || preset != nil
-        }
-    }
-
-    // Whether a pending intent was sent to `pid` — after that process started — rather than left over
-    // from an earlier instance.
-    static func intent(_ intent: RuntimeIntent, isFor pid: pid_t) -> Bool {
-        guard let sentAt = intent.sentAt, let started = ProcessProbe.startTime(of: pid) else { return false }
-        return sentAt >= started
-    }
-
-    // Spool one request. Written under a dot-name and renamed in, so the reader never sees half a file.
-    // The name leads with the send time in zero-padded nanoseconds: lexical order is send order.
-    static func spoolIntent(_ intent: RuntimeIntent) throws {
-        guard let dir = intentDirectoryURL, let sentAt = intent.sentAt else {
-            throw CocoaError(.fileNoSuchFile)
-        }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let stamp = String(format: "%020llu", UInt64(sentAt.timeIntervalSince1970 * 1_000_000_000))
-        let name = "\(stamp)-\(getpid()).json"
-        let staging = dir.appendingPathComponent(".\(name)")
-        try JSONEncoder().encode(intent).write(to: staging)
-        guard rename(staging.path, dir.appendingPathComponent(name).path) == 0 else {
-            try? FileManager.default.removeItem(at: staging)
-            throw CocoaError(.fileWriteUnknown)
-        }
-    }
-
-    // Every spooled request, oldest first, each removed as it is taken. Taking is a rename out of the
-    // spool before the read, so a file is consumed exactly once even if two drains overlap.
-    static func takeIntents() -> [RuntimeIntent] {
-        guard let dir = intentDirectoryURL,
-              let names = try? FileManager.default.contentsOfDirectory(atPath: dir.path) else { return [] }
-        var taken: [RuntimeIntent] = []
-        for name in names.sorted() where !name.hasPrefix(".") && name.hasSuffix(".json") {
-            let file = dir.appendingPathComponent(name)
-            let claimed = dir.appendingPathComponent(".taken-\(getpid())-\(name)")
-            guard rename(file.path, claimed.path) == 0 else { continue }
-            defer { try? FileManager.default.removeItem(at: claimed) }
-            if let data = try? Data(contentsOf: claimed),
-               let intent = try? JSONDecoder().decode(RuntimeIntent.self, from: data) {
-                taken.append(intent)
-            }
-        }
-        return taken
     }
 
     static func load() -> PersistedState? {
@@ -4158,8 +3967,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     private var throttleStatusItem: NSMenuItem!
     private var reduceMotionStatusItem: NSMenuItem!
     private var countdownLabel: NSTextField!
-    // Signal source for remote runtime intent forwarding (SIGUSR1)
-    private var signalSource: DispatchSourceSignal?
     // Display Mode submenu items: Runner GIF, Trace Chart, Live Value.
     private var runnerGifDisplayItem: NSMenuItem!
     private var traceChartPresetItem: NSMenuItem!
@@ -4536,7 +4343,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         refreshPresetSelectionState()
         updateDisplaySlot()        // configure the status item for the initial display mode
         refreshSourceListState()
-        setupSignalHandler()
         // caffeinate exited on its own → an armed window elapsed. Drop the window and let the UI fall
         // back to Off; the Mac is free to sleep from here. This is the whole timed release.
         sleepPreventer.onWindowExpired = { [weak self] in
@@ -6065,7 +5871,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     //   1. slot ORDER — is the label left or right of the animation? (There is no API to ask.)
     //   2. slot STABILITY — does the animation's x, or the label's width, move as the value changes?
     //      This is the jitter bug; it is a few points twice a second, which no screenshot diff would
-    //      reliably catch and which tests/label.swift can only reason about via font metrics.
+    //      reliably catch.
     //
     // A status item's button lives in its own NSStatusBarWindow, whose frame is the slot. Reading it is
     // the app inspecting its own window, so unlike a screenshot (Screen Recording) or an Accessibility
@@ -6887,87 +6693,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         activeLoadSource = saved
     }
 
-    private func setupSignalHandler() {
-        signal(SIGUSR1, SIG_IGN)
-        let source = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-        source.setEventHandler { [weak self] in
-            self?.drainRuntimeIntents()
-        }
-        source.resume()
-        signalSource = source
-        // A forward that landed before this source existed was sent to us but never heard — the
-        // top-level SIG_IGN kept it from killing the process. Its file is still in the spool.
-        drainRuntimeIntents()
-    }
-
-    // Apply every spooled request in send order. One sent before this process started was meant for
-    // an instance that has since exited, and is discarded rather than applied to its successor.
-    private func drainRuntimeIntents() {
-        let own = getpid()
-        for intent in StateStore.takeIntents() where StateStore.intent(intent, isFor: own) {
-            handleRuntimeIntent(intent)
-        }
-    }
-
-    private func handleRuntimeIntent(_ intent: StateStore.RuntimeIntent) {
-        // Preset first: choosing one switches the bar to gif, so a display mode sent in the same request
-        // has to land after it or it would be overridden by its own companion.
-        if let presetName = intent.preset {
-            switchToPreset(named: presetName)
-        }
-        if let modeStr = intent.displayMode, let mode = DisplayMode(rawValue: modeStr) {
-            setDisplayMode(mode)
-        }
-        if let sourceStr = intent.loadSource, let source = LoadSource.from(key: sourceStr) {
-            // The one thing the forwarder cannot check: only this process knows what this Mac can read.
-            if telemetry.isSourceAvailable(source) {
-                setLoadSource(source)
-            } else {
-                fputs("Forwarded --load-source \(source.key) is unavailable on this Mac; keeping \(activeLoadSource.key).\n", stderr)
-            }
-        }
-        if let threshold = intent.batteryThreshold {
-            let clamped = Tuning.clampedBatteryThreshold(threshold)
-            keepAwakeBatteryThreshold = clamped
-            refreshBatteryThresholdSelectionState()
-            updateSleepPrevention()
-        }
-        if let pid = intent.keepAwakePID {
-            armKeepAwake(boundTo: pid, isUserGesture: false)
-        } else if let ka = intent.keepAwake {
-            applyKeepAwakeString(ka)
-        }
-        persistState()
-    }
-
-    // A built-in key, or the absolute GIF path the forwarder already resolved and checked. A raw path
-    // pointing at a built-in GIF adopts that preset's profile, the same rule as at launch.
-    private func switchToPreset(named keyOrPath: String) {
-        let matched = allPresets.first { $0.key == keyOrPath }
-        let path = matched?.path ?? keyOrPath
-        if displayMode != .gif {
-            displayMode = .gif
-            syncGameLoopRunning()
-        }
-        switchToGif(to: path, descriptor: matched ?? allPresets.first { $0.path == path })
-        applySizing()
-        refreshPresetSelectionState()
-    }
-
-    private func applyKeepAwakeString(_ raw: String) {
-        if raw.lowercased() == "off" {
-            disarmKeepAwake()
-            updateSleepPrevention()
-            updateDisplaySlot()
-            refreshKeepAwakeSelectionState()
-            return
-        }
-        if let duration = KeepAwakeDuration.parse(raw) {
-            armKeepAwake(with: duration, isUserGesture: false)
-            refreshKeepAwakeSelectionState()
-        }
-    }
-
     // Launch-time battery release threshold, in precedence order: an explicit --battery-threshold /
     // CO_AWAKE_BATTERY_THRESHOLD wins, otherwise the value saved by the previous run is
     // restored, otherwise the property keeps Tuning.batteryLowThresholdDefault. Same shape as the
@@ -7755,11 +7480,6 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     }
 }
 
-// First, ahead of anything that could make this process look resident: SIGUSR1 is how a forwarding
-// `start` wakes an instance, and its default action terminates. A process that is still booting, or is
-// not a GUI at all (a `status`, a `snapshot`, another `start`), must survive being picked as the target.
-// The GUI replaces this with a dispatch source once it can listen (setupSignalHandler).
-signal(SIGUSR1, SIG_IGN)
 signal(SIGPIPE, SIG_IGN)
 _ = AppInfo.version
 
@@ -7782,10 +7502,6 @@ case .presets:
     }
     FileHandle.standardOutput.write(Data(line.utf8))
     exit(0)
-case .forward(let intent, let pid):
-    exit(IntentForwarder.send(intent, to: pid))
-case .residentGone:
-    exit(3)
 case .config(let config):
     let app = NSApplication.shared
     let delegate = CoAwakeApp(config: config)

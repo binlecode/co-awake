@@ -19,7 +19,7 @@ proposal. Doc kinds and their lifecycle follow `~/.agents/docs/ARCH-doc-taxonomy
 
 co-awake is a single-file, unbundled native macOS menu bar application written in Swift and AppKit. It visualizes real-time hardware telemetry by driving the playback rate of an animated status-bar GIF and providing an integrated live diagnostic dashboard with built-in sleep inhibition.
 
-There is **one CLI grammar for two kinds of caller, three entry paths, and one shared telemetry engine**. The first argument is always a verb, every setting is a named flag, and every command answers with one JSON line — so an agent drives the app over argv while a person uses the menu. `start` (the default verb) is the GUI: it launches the status bar visualizer, or forwards its settings to the instance already running (§ 8.4). `snapshot` is a single-shot JSON reading of the physical hardware for non-visual consumers (§ 4.7); `status` reports whether an instance is resident and its sleep hold (§ 8.3); `presets` lists `gifs/presets.json` (§ 9.1). The paths are strictly partitioned: `status` inspects process and state files without initializing telemetry readers; `snapshot` and the GUI share `TelemetryCore` and nothing else.
+There is **one CLI grammar for two kinds of caller, three entry paths, and one shared telemetry engine**. The first argument is always a verb, every setting is a named flag, and every command answers with one JSON line — so an agent drives the app over argv while a person uses the menu. `start` (the default verb) is the GUI: it launches the status bar visualizer, and refuses when an instance is already running (§ 8.4). `snapshot` is a single-shot JSON reading of the physical hardware for non-visual consumers (§ 4.7); `status` reports whether an instance is resident and its sleep hold (§ 8.3); `presets` lists `gifs/presets.json` (§ 9.1). The paths are strictly partitioned: `status` inspects process and state files without initializing telemetry readers; `snapshot` and the GUI share `TelemetryCore` and nothing else.
 
 The launcher dispatches `status` and `snapshot` straight to the binary and runs the singleton guard, then the compile, only for `start` (§ 2). `status` reads the process table and the state file; `snapshot` and the GUI share `TelemetryCore`, nine unprivileged readers over Mach, IOKit, SMC and IOReport (§ 4).
 
@@ -29,7 +29,7 @@ The launcher dispatches `status` and `snapshot` straight to the binary and runs 
 2. **Zero-Xcode Single-File & Unbundled Binary:** The entire runtime resides in `CoAwake.swift`, compiled via `swiftc -O -strict-concurrency=complete`. Direct Mach-O execution avoids `.app` bundle complexity, code signature sealing that blocks in-place atomic recompilation, and Apple Developer notarization overhead (§ 2).
 3. **Pure User-Space & Kernel Lifetime Binding:** Every metric is collected via unprivileged Mach, IOKit, SMC, and IOReport interfaces. Sleep prevention is strictly bound to child process lifetimes (`caffeinate -di -w <pid>`), guaranteeing automatic kernel reclamation on termination and prohibiting persistent NVRAM mutations via root `pmset` (§ 7.5).
 4. **Jitter-Free Menu Bar Geometry:** Status item widths are strictly reserved using figure-space padding (U+2007) and monospaced tabular digits, preventing variable-width telemetry readings from triggering WindowServer lateral layout reflows (§ 6.1).
-5. **Single-Process, CLI-First Architecture:** Directly invokable via standard CLI argv with side-effect-free query paths (`snapshot`, `status`, `presets`) and an idempotent `start` that changes a running instance through a file spool and a signal (§ 8.4). Background daemon sockets, IPC servers, and embedded protocol parsers (e.g. MCP) are excluded, eliminating idle memory footprint and orphan socket hazards (§ 4.7, § 8.3).
+5. **Single-Process, CLI-First Architecture:** Directly invokable via standard CLI argv with side-effect-free query paths (`snapshot`, `status`, `presets`) and a single-instance `start` (§ 8.4). Background daemon sockets, IPC servers, and embedded protocol parsers (e.g. MCP) are excluded, eliminating idle memory footprint and orphan socket hazards (§ 4.7, § 8.3).
 6. **Self-Contained Dotfile Philosophy:** Runner presets and configuration reside entirely in local Git-tracked files (`gifs/`) or explicit filesystem paths. Remote asset downloads and online repositories are excluded, guaranteeing full offline operation, transparent auditability, and zero network attack surface (§ 9.1).
 
 ---
@@ -38,14 +38,14 @@ The launcher dispatches `status` and `snapshot` straight to the binary and runs 
 
 Execution is governed by the `co-awake` zsh script: verb dispatch, the singleton guard, compilation, and detached execution. It parses no setting and keeps no help text — both belong to the binary, so neither can drift.
 
-Read-only verbs go to the binary first; `build` compiles and stops; `start` runs the guard, forwards to a resident instance or compiles and launches (detached by default).
+Read-only verbs go to the binary first; `build` compiles and stops; `start` runs the guard, refuses beside a resident instance or compiles and launches (detached by default).
 
 ### Compilation Mechanics
 
 - **Dispatch Ahead of Guard and Compile:** `--help`, `status`, `snapshot`, `presets`, and any word the grammar refuses go straight to the binary, ahead of toolchain checks, the singleton guard and any compile. The launcher replaces itself via `exec`, or exits 2 naming `build` when there is no binary yet. None of them writes or locks anything, so a query never pays compile latency or races a running instance, and a refused spelling is answered on the terminal instead of in a detached log.
 - **Atomic Rename & Ad-Hoc Signing Identifier:** When compiling, the launcher outputs to `CoAwake.new`, stamps the Mach-O binary's embedded `CodeDirectory` identifier as `com.binle.coawake` (`codesign -fs - -i com.binle.coawake`) so it matches the LaunchAgent label rather than the temporary filename `CoAwake.new`, and invokes `mv` (`rename(2)`) over `CoAwake`. This guarantees that an existing live process paging from the Mach-O binary does not crash during a rebuild, while satisfying macOS Background Task Management (BTM) and EDR code-signature verification.
 - **`build`:** Exposes the compilation branch without launching the process. Used by the in-app self-updater to build newly pulled source code while the current instance remains live, and by `install.sh` and the login-item installer.
-- **Singleton Guard Before Compile:** On the `start` path, `pgrep -U "$(id -u)"` executes strictly before `compile_if_stale`, ensuring that duplicate launch requests never attempt concurrent compilation against the same target binary. A match means `start` forwards instead of launching (§ 8.4), with no compile: the resident process runs the previous build, and the binary on disk was built from it.
+- **Singleton Guard Before Compile:** On the `start` path, `pgrep -U "$(id -u)"` executes strictly before `compile_if_stale`, ensuring that duplicate launch requests never attempt concurrent compilation against the same target binary. A match means `start` exits 1 with no compile (§ 8.4).
 - **Strict Concurrency Safety:** Compiled with Swift 5 `-strict-concurrency=complete`. All UI and state-managing classes are annotated `@MainActor`.
 - **No Fallback:** If `swiftc` or the ad-hoc `codesign` fails, the launcher exits 1 and launches nothing. There is no interpreted fallback, so every running instance is the signed, singleton-guarded binary.
 
@@ -519,8 +519,7 @@ and rarely changed settings.** Every row is a standard `NSMenuItem`.
 
 - **Reading is selecting.** The readout rows are the driving-source radio group: `action =
   selectLoadSource(_:)`, `tag = source.rawValue`, the global `selectionMarkImage` dot as `onStateImage`,
-  exactly one available source `.on`. The click goes through the unchanged `setLoadSource(_:)` — the
-  same setter runtime forwarding uses (§ 8.4) — and the menu closes by AppKit default. The cost and why
+  exactly one available source `.on`. The click goes through the unchanged `setLoadSource(_:)`, and the menu closes by AppKit default. The cost and why
   it is accepted are in § 6.4.
 - **Row order is fixed** (`LoadSource.allCases`), never by value (§ 6.4): titles change every 2 s while
   the menu is open; positions never do.
@@ -790,41 +789,31 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 
 **Launcher dispatch.** Handled by the same pre-guard, pre-compile dispatch as `snapshot` (§ 4.7), for the same reasons and with the same exit 2 for a binary that has not been built.
 
-### 8.4 Idempotent `start` & Runtime Intent Forwarding
+### 8.4 Single-Instance `start`
 
-`start` — the default verb — leaves exactly one resident instance carrying the requested settings, whether or not one was already up. With nobody resident it launches; with an instance resident it forwards the settings to that instance and exits. A caller never has to ask `status` first and choose a verb from the answer, and a person who re-runs the command they launched with changes the running app instead of meeting "already running".
-
+`start` — the default verb — launches when nobody is resident and refuses when an instance is: exit 1, one stderr line naming its pid, nothing changed. A running instance is changed from its menu, or quit and restarted with flags.
 
 | Module / Boundary | Owns | Not its business |
 |---|---|---|
-| Launcher | Dispatch; for `start`, the singleton guard and then either the forward hand-off or `compile_if_stale` + detach; refusing `--foreground` while an instance is resident | Parsing or validating a setting — the binary owns every flag's meaning |
-| `IntentForwarder` (binary) | Picking the target, validating every setting, spooling one file, the signal, the one-line reply | Applying anything, and `state.json` — the single writer stays `persistState()` (§ 8.2) |
-| Resident `CoAwakeApp` | Draining the spool in send order through the setters the menu uses, then `persistState()` | Syntax — the forwarder refused bad input before anything was sent |
+| Launcher | Dispatch; for `start`, the `pgrep` singleton guard (refuse, no compile) or `compile_if_stale` + detach | Parsing or validating a setting — the binary owns every flag's meaning |
+| Binary | Its own resident check, for starts that bypass the launcher (the login item runs `CoAwake start` directly); parsing and launching | Writing `state.json` outside `persistState()` (§ 8.2) |
 
 **Interface.**
 
 | Property | Contract |
 |---|---|
-| Reply | One line on stdout: `{"action":"started","pid":N,"log":"<path>"}` (launcher, detached) · `{"action":"forwarded","pid":N}` · `{"action":"unchanged","pid":N}` (resident, no settings given). No line with `--foreground` — stdout then belongs to the app |
-| Exit | `0` started, forwarded or unchanged · `1` usage error, a refused value, a launch-only flag while resident, or this process's own start time unreadable (nothing started or sent) · `2` resident but no binary to reach it with (launcher) · `3` private between launcher and binary: the forward-only run found nobody left, and the launcher launches instead |
-| Settings vs launch-only | Settings (`--preset`, `--display`, `--load-source`, `--keep-awake`, `--keep-awake-pid`, `--battery-threshold`) apply at launch or live. A launch-only flag (`--no-update-check`, `--foreground`) while resident is exit 1 and nothing in the same call is applied — all or nothing, so `forwarded` never reports a half-done request |
-| Environment | Flag over env, on both paths. Only settings that were given are forwarded, never defaults |
-| `forwarded` means sent | The signal is one-way. The one check only the instance can make — whether this Mac can read the requested source — happens after the reply; a refusal there is a stderr line in the instance's log, and the current source stays |
+| Reply | One line on stdout: `{"action":"started","pid":N,"log":"<path>"}` (launcher, detached). No line with `--foreground` — stdout then belongs to the app — and none on a refusal |
+| Exit | `0` started · `1` usage error, an instance already resident, or this process's own start time unreadable (nothing started) |
+| Settings | Applied at launch only. A bad value degrades to a default with a warning (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because a launch may be unattended and a failed launch there costs the user the app with nobody watching |
+| Environment | Flag over env |
 
-**Strict forward, forgiving launch.** Both paths use the same parsers with opposite failure policies. A launch degrades a bad value to a default (unknown source → cpu, bad display → gif, bad window → off, bad threshold → 20%), because a launch may be unattended (a script, a restart), and a failed launch there costs the user the app with nobody watching. A forward loses nothing by refusing: the instance stays exactly as it was, and the caller — who is watching — is told at once. A GIF path is made absolute against the caller's working directory before it is sent, because the resident process has its own.
-
-**A spool, not one shared file.** Each forward writes its own file into `intents/` beside `state.json`, named by its send time in zero-padded nanoseconds (lexical order is send order), under a dot-name and then `rename(2)`'d in. One shared file would need a read-merge-write between concurrent forwarders, and a lock across processes is exactly what a daemon-free path lacks. The resident takes each file by renaming it out of the spool *before* reading it, since a read followed by a delete loses a file written between the two.
-
-**`SIGUSR1` before anyone is listening.** The signal's default action terminates the process. Every entry path sets it to ignored as its first statement, so a process picked as the target while it is still booting — or one that is not a GUI at all — survives. The GUI drains the spool as soon as its dispatch source is live, so a forward that arrived during boot is applied, not lost. A file sent before the receiving process started (`sentAt` against `ProcessProbe.startTime`) was meant for an instance that has exited, and is discarded rather than applied to its successor.
-
-**Target: the oldest instance that started before the caller.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard, considering only candidates whose `p_starttime` (read from the same `KERN_PROC_UID` entry the tie-break uses) is strictly earlier than the caller's own. Oldest, because the transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` about to forward — are always younger than the menu-bar instance. Before the caller, because an instance that is itself still booting sees only such younger processes; adopting one forwards its own launch to a process that never listens, and the booting instance exits with nothing left resident. If the caller cannot read its own start time it cannot tell who is resident, so `start` exits 1 and starts or sends nothing.
+**Target: the oldest instance that started before the caller.** `ProcessProbe.oldestMatch` on the binary's own executable name, uid-scoped like the guard, considering only candidates whose `p_starttime` (read from the same `KERN_PROC_UID` entry the tie-break uses) is strictly earlier than the caller's own. Oldest, because the transient processes of the same binary — a concurrent `status` or `snapshot`, or another `start` — are always younger than the menu-bar instance. Before the caller, because an instance that is itself still booting sees only such younger processes; taking one for a resident would make the booting instance refuse and exit with nothing left resident (R32). If the caller cannot read its own start time it cannot tell who is resident, so `start` exits 1 and starts nothing.
 
 **Not covered** (decision · why · reopen when):
 
-- Acknowledgement from the instance — a reply needs a second channel and a caller-side timeout, and the only post-send refusal (source availability) `snapshot` already answers. Reopen when a caller must act on whether a live change landed and `status` / `snapshot` cannot tell it.
+- Changing a running instance from the CLI — the forwarding path (per-request spool, `SIGUSR1`, boot-time target races) cost more test, review and doc surface than it bought for a single-user menu-bar app (Master, 2026-12-15). Reopen when an agent must change a live setting and quitting and restarting is not acceptable.
 - A `stop` verb — `status` supplies the pid; the menu's Exit and `kill <pid>` cover it. Reopen when an agent must release the app itself, not only Keep Awake.
 - Two `start`s in the same instant with nothing resident — both launch; closing the few-ms window between `pgrep` and the new process needs a lock held across exec, which the daemon-free path lacks. Reopen when observed in practice.
-- The launcher/binary race (exit 3) under test — hitting it on purpose needs a hook that changes behaviour under test. Not reopened.
 
 ---
 
@@ -853,18 +842,17 @@ Built-in preset identities are decoupled from Swift code into `gifs/presets.json
 
 At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining menu items, keywords, and speed curves dynamically.
 
-- **Unknown or removed keywords: lenient at cold start, strict on forward.** A bareword that is not in the
+- **Unknown or removed keywords: lenient at cold start.** A bareword that is not in the
   manifest (e.g. a removed keyword still in `state.json` or a LaunchAgent's argv) falls back to
   `defaultPreset` with a stderr warning naming `awake presets`, and the next `persistState()` overwrites
   it. A cold start is unattended, so a fatal dialog would have no one to dismiss it and the menu bar
-  would just stay empty. A forwarded `--preset` is a command just typed, so it is checked before
-  anything is spooled: exit 1, naming `awake presets`, and the resident instance is untouched. A **path**
+  would just stay empty. A **path**
   (contains `/` or ends in `.gif`) names a concrete file and is never downgraded. A missing file takes
   the `GIF file not found` path through `showStartupErrorAndQuit()` (exit 0, `tests/qa.sh` § 4).
 
 - **Declined: compatibility aliases for removed keywords.** An alias is a second entry point and splits `presets` output from the keys actually accepted; the cold-start fallback already keeps unattended launches alive. Reopen when a surviving caller cannot migrate its argv and the fallback breaks its unattended launch.
 
-- **Preset Sourcing Boundary:** Presets are data-driven via `gifs/presets.json` or supplied as a GIF path (`--preset /path/to.gif`). `PresetRegistry` is the one reader of the manifest, shared by the GUI, the `presets` command and the forward path's `--preset` check, and the help lists no preset — the manifest is the list. In-app community asset stores, remote downloaders, and dynamic runtime preset import are excluded to preserve local auditability, offline operation, and the self-contained dotfile philosophy.
+- **Preset Sourcing Boundary:** Presets are data-driven via `gifs/presets.json` or supplied as a GIF path (`--preset /path/to.gif`). `PresetRegistry` is the one reader of the manifest, shared by the GUI and the `presets` command, and the help lists no preset — the manifest is the list. In-app community asset stores, remote downloaders, and dynamic runtime preset import are excluded to preserve local auditability, offline operation, and the self-contained dotfile philosophy.
 
 ### 9.2 Git-Native In-App Update Engine
 
@@ -900,7 +888,7 @@ At launch, `JSONDecoder` hydrates `allPresets: [PresetDescriptor]`, determining 
 
 | Subsystem | Hard Invariant | Architectural Rationale |
 |---|---|---|
-| **Process Model** | One resident instance per UID (`pgrep -U`); a second `start` forwards to it | Prevents duplicate menu bar status items across repeated launches while supporting Fast User Switching (§ 8.4). |
+| **Process Model** | One resident instance per UID (`pgrep -U`); a second `start` exits 1 | Prevents duplicate menu bar status items across repeated launches while supporting Fast User Switching (§ 8.4). |
 | **SMC Access** | Exactly one `io_connect_t` instance | `SMCClient.shared` holds process-lifetime connection without opening redundant kernel handles. |
 | **Private API** | `IOReport` bound only by `dlopen`/`dlsym`, never linked | The one unheadered API in the build. Runtime binding keeps the zero-dependency single-file compile intact and makes every absence (dylib, symbol, group, rail) a clean `isAvailable == false` instead of a launch failure (§ 4.5). |
 | **Sleep Assertion** | Hard 5% critical battery floor | Sleep assertions unconditionally terminate at $\le 5\%$ battery, protecting laptop hardware from deep discharge (§ 7.2). |
@@ -941,7 +929,6 @@ The first argument is a verb; omitted, or a flag, means `start`. The flag refere
 | `CO_AWAKE_BATTERY_THRESHOLD`| Percentage string | `20` | Sets battery release threshold |
 | `CO_AWAKE_LOG_FILE` | Path string | `~/Library/Logs/co-awake.log` | Detached execution and restart output log path |
 | `CO_AWAKE_BIN_NAME` | String | `CoAwake` | Launcher → binary plumbing, not a user setting |
-| `CO_AWAKE_FORWARD_ONLY` | `1` | unset | Launcher → binary protocol, not a user setting: forward only, and exit 3 when nobody is resident (§ 8.4) |
 | `CO_AWAKE_EXIT_AFTER` | Seconds (float) | unset | Test hook: cleanly terminates app (exit 0) after duration |
 | `CO_AWAKE_FORCE_UNAVAILABLE` | Comma-separated sources | unset | Test hook: forces named telemetry sources unavailable |
 | `CO_AWAKE_FORCE_BATTERY` | `pct[:battery\|:ac]` | unset | Test hook: simulates battery charge level and power source (§ 4.6) |

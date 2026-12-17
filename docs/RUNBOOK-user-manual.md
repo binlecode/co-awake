@@ -179,11 +179,10 @@
 
 > **你**：「*不要动图了，直接显示 GPU 数值。*」
 >
-> **Agent**：「*`awake --display value --load-source gpu`，状态栏现在显示 `GPU 30%` 这样的读数。*」
+> **Agent**：「*运行中的实例不接受命令行改设置，先按 `awake status` 给出的 pid 退出它，再 `awake --display value --load-source gpu`；状态栏现在显示 `GPU 30%` 这样的读数。*」
 
 #### 关键交互点：
-- **同一条命令，运行中即热切换**：`--preset`、`--display`、`--load-source`、`--keep-awake`、`--keep-awake-pid`、`--battery-threshold` 对已运行的实例直接生效，返回 `{"action":"forwarded",...}`；设置没变则返回 `unchanged`。
-- **只在启动时有效的旗标会被拒绝**：`--no-update-check`、`--foreground` 在实例运行时报错退出（exit 1），不会被静默忽略。
+- **一个用户只有一个实例**：实例运行时再跑 `awake`（带不带旗标都一样）一律 exit 1，stderr 写明 `already running` 和 pid，不改任何设置；运行中改设置走菜单，或退出后带旗标重启。
 - **菜单里也能点**：`Settings ▸ Display Mode ▸`（形态）、`Settings ▸ Runner Preset ▸`（动图，任何形态下都可选，选了自动切回动图）；**驱动源直接点读数行**（带圆点的那行就是当前驱动源）。
 - **宽度不可配置**：状态栏宽度由 GIF 宽高比自动决定，读数变化时不会左右抖动。
 - **加自己的预设**：放 GIF 到 `gifs/`，在 `gifs/presets.json` 加一项，无需改代码（流程见 `README.md` 的 Built-in presets）。
@@ -292,7 +291,7 @@
 | `awake snapshot` | 整机读数，物理单位；不建 GUI、不写盘、不编译；必须是唯一参数 | 一行 JSON · `0` 已输出（即使部分缺键）· `1` 用法错误 · `2` 尚未编译（先跑 `awake build`） |
 | `awake status` | 有没有常驻实例、是否正在持有 Keep Awake | `{"running":false}` 也是 exit 0；`keep_awake` 仅在实例运行时出现；`remaining_s` 仅定时窗口有 |
 | `awake presets` | 内置预设 key、标题与默认值（读自 `gifs/presets.json`） | 一行 JSON |
-| `awake [start] [旗标]` | 启动到状态栏；已有实例则把设置转发给它 | `{"action":"started"\|"forwarded"\|"unchanged","pid":N}` |
+| `awake [start] [旗标]` | 启动到状态栏；已有实例则 exit 1、什么都不改 | `{"action":"started","pid":N,"log":"<路径>"}` · `1` 已有实例或用法错误 |
 | `awake build` | 源码比二进制新时才编译（原子替换），不启动；实例运行中也安全 | — |
 
 **常用组合**：
