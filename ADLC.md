@@ -57,7 +57,7 @@ singleton=true 时 §6 只会 NOTE，记为未取证）。不写 worktree 外任
 **审校清单（按危害排序）：** 通用七项 `silent-failure`（回退成看似合理的结果、吞错、判一份交另一份）· `doc-drift`（本次改动使之失真的文档、`AGENTS.md`、技能同变更集修正）· `contract`（与已批 PLAN 及 Public API 一致）· `scope`（每个文件服务目的；`VERSION`/`CHANGELOG.md` 只在发版变更集里动）· `test-rigor`（确切值断言；缺陷修复附旧码红日志）· `simplicity`（更简单、优先删除的做法）· `dead-code`（本次留下的孤儿）。本仓必查：`AGENTS.md` 红线 1–10 逐条；无残留 `caffeinate -w <pid>` 泄漏（下列命令）；脚本在 `/bin/bash` 3.2 下可跑。
 
 ```bash
-pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | while read -r pid; do
+ps -axo command= | sed -n 's|^/usr/bin/caffeinate .*-w \([0-9][0-9]*\).*|\1|p' | while read -r pid; do
   ps -p "$pid" >/dev/null 2>&1 || echo "  LEAK: caffeinate -w $pid"; done
 ```
 
@@ -95,7 +95,7 @@ pgrep -fl caffeinate 2>/dev/null | sed -n 's/.*-w \([0-9][0-9]*\).*/\1/p' | whil
 **本机常驻升级**（Master 授权；严禁从工作区拷文件覆盖 `~/.local/share/co-awake`，只经 GitHub）：
 
 1. 升级前记下 `awake status` 的 PID 与 Keep Awake 是否为无限期。
-2. 已交付后执行 `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | BIN_DIR="$HOME/bin" bash -s -- --login`。本机启动器只链在 `~/bin/awake`（用户空间约定，见 `~/.agents/docs/ARCH-agent-toolkit.md` §3.2）；安装器默认 `BIN_DIR` 是 `~/.local/bin`，漏传会在那里再建一条链。`--login` 重新注册登录项（`CoAwake start`，无参数，设置取自 `state.json`）。
-3. 验活进程而非磁盘：`awake --help` 只读磁盘 `VERSION`，证明不了常驻进程已换新。`launchctl print gui/$(id -u)/com.binle.coawake` 须 `state = running` 且 `pid` 为新进程，`ps -p <pid> -o lstart` 为刚才。旧实例若由 CLI detached 或应用内自重启拉起（非 launchd 托管），`bootout` 杀不到它，新 `CoAwake start` 撞单例 exit 1 退出（stderr `already running`），旧版继续驻留。
+2. 已交付后执行 `curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | BIN_DIR="$HOME/bin" bash -s -- --login`。本机启动器只链在 `~/bin/awake`（用户空间约定，见 `~/.agents/docs/ARCH-agent-toolkit.md` §3.2）；安装器默认 `BIN_DIR` 是 `~/.local/bin`，漏传会在那里再建一条链。`--login` 重新注册登录项（`build/CoAwake start`，无参数，设置取自 `state.json`）。
+3. 验活进程而非磁盘：`awake --help` 只读磁盘 `VERSION`，证明不了常驻进程已换新。`launchctl print gui/$(id -u)/com.binle.coawake` 须 `state = running` 且 `pid` 为新进程，`ps -p <pid> -o lstart` 为刚才。旧实例若由 CLI detached 或应用内自重启拉起（非 launchd 托管），`bootout` 杀不到它，新 `build/CoAwake start` 撞单例 exit 1 退出（stderr `already running`），旧版继续驻留。
 4. 仍是旧 PID → `kill <old_pid>`（只杀该 PID），`launchctl kickstart gui/$(id -u)/com.binle.coawake`，再验第 3 步。
-5. 原先为无限期 Keep Awake：新实例按设计不恢复无限期保持，由 Master 从菜单重新开启（Option-click 图标或点首行），并以 `pgrep -fl caffeinate` 见到 `-w <新 pid>` 为准；`awake --keep-awake on` 会撞单例 exit 1，不可用于重开。
+5. 原先为无限期 Keep Awake：新实例按设计不恢复无限期保持，由 Master 从菜单重新开启（Option-click 图标或点首行），并以 `ps -axo command=` 中有以 `/usr/bin/caffeinate` 开头、带 `-w <新 pid>` 的行为准（`pgrep -f` 会误中命令行里含这段文字的 shell）；`awake --keep-awake on` 会撞单例 exit 1，不可用于重开。
