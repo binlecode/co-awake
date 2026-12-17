@@ -4395,6 +4395,10 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
         // must never animate a few frames before the first sync.
         syncGameLoopRunning()
         refreshMenuMetrics()
+        // The launch has resolved what it restored (an indefinite hold is never re-armed, an elapsed
+        // window is dropped), so write it now: until this instance's first gesture or exit, `status`
+        // would otherwise report the previous instance's intent.
+        persistState()
 
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification,
@@ -6678,7 +6682,7 @@ private final class CoAwakeApp: NSObject, NSApplicationDelegate, NSMenuDelegate 
     // there is no read-modify-write window between the two kinds of caller.
     //
     // Called from the places INTENT can change: the tint/Off group, the arming path, the window-expired
-    // callback, setLabelMode, and termination. Deliberately NOT from updateSleepPrevention(), which also
+    // callback, setLabelMode, the end of launch (what was restored), and termination. Deliberately NOT from updateSleepPrevention(), which also
     // runs on every thermal/battery/power notification: those change the RUNNING state, not the intent,
     // and would write to disk for nothing.
     private func persistState() {

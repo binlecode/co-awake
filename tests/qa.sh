@@ -643,6 +643,16 @@ sk "an indefinite hold reports active with no remaining_s" \
    "$(echo "$out" | grep -q '"active":true' && ! echo "$out" | grep -q 'remaining_s' && echo 1 || echo 0)" "got: $out"
 wait $app
 
+# A fresh instance reports what it restored, not the previous instance's intent.
+rm -f "$SS"; printf '{"version":1,"keepAwake":{"enabled":true}}' > "$SS"
+CO_AWAKE_STATE_FILE="$SS" CO_AWAKE_FORCE_BATTERY=100:ac \
+  CO_AWAKE_EXIT_AFTER=5 $BIN --no-update-check >/dev/null 2>&1 & app=$!
+sleep 2
+out=$(CO_AWAKE_STATE_FILE="$SS" $BIN status 2>/dev/null)
+sk "a fresh instance does not report the previous instance's indefinite hold" \
+   "$(echo "$out" | grep -q "\"pid\":$app," && echo "$out" | grep -q '"active":false' && echo 1 || echo 0)" "got: $out"
+wait $app
+
 # The instance is gone; its saved intent is not.
 out=$(CO_AWAKE_STATE_FILE="$SS" $BIN status 2>/dev/null)
 sk "a departed instance reports running:false, not its stale intent" \
