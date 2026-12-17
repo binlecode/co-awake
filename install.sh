@@ -73,7 +73,7 @@ main() {
 
   # Through the launcher's `build`, the one place the build command lives.
   "$INSTALL_DIR/$LAUNCHER_NAME" build || die "build failed in $INSTALL_DIR; fix the error above and re-run"
-  ok "Built $INSTALL_DIR/CoAwake"
+  ok "Built $INSTALL_DIR/build/CoAwake"
 
   mkdir -p "$BIN_DIR"
   ln -sf "$INSTALL_DIR/$LAUNCHER_NAME" "$BIN_DIR/$LAUNCHER_NAME"

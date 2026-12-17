@@ -1,5 +1,4 @@
-CoAwake
-CoAwake.new
+build/
 tmp/
 .wrangler/
 .claude/settings.local.json

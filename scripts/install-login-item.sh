@@ -1,6 +1,6 @@
 #!/bin/bash
 # Register co-awake as a per-user login item (one LaunchAgent plist; no root, no .app bundle).
-# Takes no arguments: the job runs `CoAwake start`, and every setting comes from state.json.
+# Takes no arguments: the job runs `build/CoAwake start`, and every setting comes from state.json.
 # Re-running regenerates the plist and reloads the job. Reversed by scripts/uninstall-login-item.sh.
 set -euo pipefail
 [ $# -eq 0 ] || { echo "error: install-login-item.sh takes no arguments (settings persist in state.json)" >&2; exit 1; }
@@ -11,7 +11,7 @@ LOG="$HOME/Library/Logs/co-awake.log"
 DOMAIN="gui/$(id -u)"
 REPO_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 LAUNCHER="$REPO_DIR/awake"
-BINARY="$REPO_DIR/CoAwake"
+BINARY="$REPO_DIR/build/CoAwake"
 
 # The launcher's `build` owns the compile, the ad-hoc signature and the atomic rename.
 "$LAUNCHER" build

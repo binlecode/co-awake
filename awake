@@ -62,6 +62,11 @@ exec_binary() {
 # process holding its old inode. `tests/qa.sh` §6 asserts the live instance survives a rebuild.
 compile_if_stale() {
   local swift_src="$1" swift_bin="$2"
+  # Since 4.2.0 the binary lives in build/. A root CoAwake left by an older install is deleted, so a
+  # login item still pointing at it fails to start (loudly) instead of running a stale build; re-run
+  # `install.sh --login` to re-register. A live process keeps its open file, so nothing crashes.
+  rm -f -- "${swift_bin:h:h}/CoAwake" "${swift_bin:h:h}/CoAwake.new"
+  mkdir -p -- "${swift_bin:h}"
   # Current means newer than the source AND carrying the right identifier: a binary signed wrong (or not
   # at all) is rebuilt, never handed to launchd just because its mtime is fresh.
   if [[ -x "$swift_bin" && ! "$swift_src" -nt "$swift_bin" ]] \
@@ -94,7 +99,7 @@ main() {
   launcher_path="$(resolve_script_path)"
   script_dir="${launcher_path:h}"
   local swift_src="$script_dir/CoAwake.swift"
-  local swift_bin="$script_dir/CoAwake"
+  local swift_bin="$script_dir/build/CoAwake"
 
   # Help goes straight to the binary: on the start path below it would be compiled and detached.
   for arg in "$@"; do

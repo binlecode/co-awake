@@ -35,6 +35,17 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [4.2.0] - 2026-12-17
+
+**Semver exception (Master ruling 2026-12-17):** the install layout and the `status` exit codes change, which the rule above makes MAJOR; this ships as a MINOR by explicit decision.
+
+### Changed
+- The compiled binary lives in the gitignored `build/` (`build/CoAwake`), not beside the source. `awake build` deletes a root `CoAwake` left by an older install.
+- `status` exits 1 with a stderr line and no JSON when the process table cannot be read, instead of reporting `{"running":false}`.
+
+### Upgrade
+- Re-run `install.sh --login` (or toggle Start at Login off and on). An in-app update from 4.1.2 or earlier builds into `build/` and deletes the old root binary, so its Restart fails to bring the app back until the login item is re-registered.
+
 ## [4.1.2] - 2026-12-17
 
 ### Fixed

@@ -3853,7 +3853,9 @@ private enum PresetRegistry {
     // that tests/qa.sh compiles. The first candidate that actually contains the manifest wins.
     static func load() -> Loaded {
         let fileDirURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        let candidateBases = [Bundle.main.executableURL?.deletingLastPathComponent(), fileDirURL]
+        let execDirURL = Bundle.main.executableURL?.deletingLastPathComponent()
+        // build/CoAwake: the repo root (which holds gifs/) is the executable's parent directory.
+        let candidateBases = [execDirURL, execDirURL?.deletingLastPathComponent(), fileDirURL]
             .compactMap { $0 }
         let baseDir = candidateBases.first {
             FileManager.default.fileExists(atPath: $0.appendingPathComponent("gifs/presets.json").path)

@@ -195,7 +195,7 @@ manual's scenario 3 for the `-i` vs `-di` tradeoff).
 
 ## Start at login
 
-A per-user LaunchAgent supervising the compiled `CoAwake` Mach-O binary directly (`adhoc`-signed as
+A per-user LaunchAgent supervising the compiled `build/CoAwake` Mach-O binary directly (`adhoc`-signed as
 `com.binle.coawake`) — no root, no `.app` bundle, no Apple Developer certificate required. Toggle
 **Start at Login** in the menu, or from the shell:
 
@@ -222,7 +222,7 @@ Background"**. `Exit` from the menu quits it until the next login (no `KeepAlive
   curl -fsSL https://raw.githubusercontent.com/binlecode/co-awake/main/install.sh | bash -s -- --login
   ```
   This fast-forwards `~/.local/share/co-awake` from `origin/main`, atomically compiles and signs the new
-  `CoAwake` binary, and reloads the `com.binle.coawake` LaunchAgent.
+  `build/CoAwake` binary, and reloads the `com.binle.coawake` LaunchAgent.
 - **Release-first discipline (maintainers & agents):** Never copy files from a working checkout into
   `~/.local/share/co-awake` or compile out-of-tree into the install directory. Always cut and push the
   release to GitHub first (`main` + its `vX.Y.Z` tag, per [`ADLC.md` § 5](ADLC.md#5-发布交付终态与失败恢复)),

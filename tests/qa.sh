@@ -789,7 +789,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
   # `build` is the in-app updater's build step: it must produce the binary and start NOTHING.
   touch CoAwake.swift
   ./awake build
-  { [ CoAwake -nt CoAwake.swift ] \
+  { [ build/CoAwake -nt CoAwake.swift ] \
     && ! pgrep -U "$(id -u)" -f "/CoAwake( |$)" >/dev/null; } \
     && echo "  PASS build builds and launches nothing" \
     || { echo "  FAIL build (binary stale, or it started an instance; /CoAwake now: $(pgrep -U "$(id -u)" -f "/CoAwake( |$)" | tr '\n' ' '))"
@@ -808,7 +808,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
 
   # The guard runs BEFORE the compile, so a second `start` costs a pgrep and leaves the binary alone.
   touch CoAwake.swift
-  before=$(stat -f %m CoAwake)
+  before=$(stat -f %m build/CoAwake)
   # Capture into a var, then match without a pipe.
   out=$(./awake --load-source cpu 2>&1)
   # If the victim is gone this launches a fresh, unbounded instance: record it so cleanup stops it.
@@ -817,7 +817,7 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     *"already running"*) echo "  PASS second start refused beside the running instance" ;;
     *) echo "  FAIL second start (want already running, got: $out)"; total_fail=$((total_fail+1)) ;;
   esac
-  [ "$(stat -f %m CoAwake)" = "$before" ] \
+  [ "$(stat -f %m build/CoAwake)" = "$before" ] \
     && echo "  PASS refused start did not compile" \
     || { echo "  FAIL refused start rebuilt the binary (guard runs after the compile)"; total_fail=$((total_fail+1)); }
   # Bounded: a broken refusal would otherwise run a foreground app with no exit window and hang the gate.
@@ -827,24 +827,29 @@ elif [ "$RUN_LAUNCHER" = 1 ]; then
     || { echo "  FAIL --foreground beside a live instance (rc=$rc, got: $out)"; total_fail=$((total_fail+1)); }
 
   # `snapshot` on the launcher: it goes to the binary ahead of BOTH the singleton guard and the compile.
-  before=$(stat -f %m CoAwake)
+  before=$(stat -f %m build/CoAwake)
   snap=$(./awake snapshot 2>&1); rc=$?
   { [ "$rc" = 0 ] && [ "$(printf '%s' "$snap" | grep -c '"v":')" = 1 ]; } \
     && echo "  PASS snapshot answers beside a live instance" \
     || { echo "  FAIL snapshot beside a live instance (rc=$rc, got: $snap)"; total_fail=$((total_fail+1)); }
-  [ "$(stat -f %m CoAwake)" = "$before" ] \
+  [ "$(stat -f %m build/CoAwake)" = "$before" ] \
     && echo "  PASS snapshot compiled nothing" \
     || { echo "  FAIL snapshot rebuilt the binary (dispatch runs after the compile)"; total_fail=$((total_fail+1)); }
 
   # No binary yet: a snapshot cannot compile one for itself (see above).
-  mv CoAwake tmp/qa-once-binary-aside
+  mv build/CoAwake tmp/qa-once-binary-aside
   out=$(./awake snapshot 2>&1); rc=$?
-  mv tmp/qa-once-binary-aside CoAwake
+  mv tmp/qa-once-binary-aside build/CoAwake
   case "$rc:$out" in
     2:*build*) echo "  PASS snapshot with no binary exits 2 and names build" ;;
     *) echo "  FAIL snapshot with no binary (rc=$rc, got: $out)"; total_fail=$((total_fail+1)) ;;
   esac
 
+  # A root CoAwake left by a pre-4.2 install is deleted by build, so a stale login item fails loudly.
+  cp build/CoAwake CoAwake; touch CoAwake.swift; ./awake build
+  [ ! -e CoAwake ] && [ -x build/CoAwake ] \
+    && echo "  PASS build deletes a leftover root CoAwake" \
+    || { echo "  FAIL build left a root CoAwake behind"; total_fail=$((total_fail+1)); }
   # and the rebuild that the updater performs while an instance is live must not disturb it.
   ./awake build
   { [ -n "$victim" ] && kill -0 "$victim" 2>/dev/null; } \
