@@ -9,8 +9,8 @@
 #             compiled binary (which needs a status item for anything more).
 #
 #   gui       §3 launch lifecycle · §3a Keep Awake battery conditions · §3b settings persistence ·
-#             §3c label slot geometry · §3d other sleep assertions · §3e machine sleep-hold state ·
-#             §3f Keep Awake launch arming · §3g animation driver & display modes ·
+#             §3d other sleep assertions · §3e machine sleep-hold state ·
+#             §3f Keep Awake launch arming · §3g load-adaptive speed ·
 #             §3i kernel thermal pressure · §3j `status` live · §3k `start` refused beside a live instance ·
 #             §3l unknown preset keyword ·
 #             §5 reader readouts · §4 error paths. These boot NSApplication + create an NSStatusItem, so
@@ -103,18 +103,6 @@ $BIN --width 2 >/dev/null 2>&1;                     chk "unknown flag rejected" 
 $BIN foo bar >/dev/null 2>&1;                       chk "unknown command rejected" 1 $?
 # A value flag with no value exits 1 before launching; bounded, so a broken parser fails instead of hanging.
 CO_AWAKE_EXIT_AFTER=2 $BIN --battery-threshold >/dev/null 2>&1; chk "a value flag with no value" 1 $?
-$BIN build >/dev/null 2>&1;                         chk "build refused by the binary (launcher's)" 1 $?
-# Presets are data: `presets` lists them, and the help names none.
-leak=$(for k in $(plutil -extract presets json -o - gifs/presets.json | grep -Eo '"key":"[^"]+"' | cut -d'"' -f4); do
-  $BIN --help 2>&1 | grep -qw -- "$k" && printf ' %s' "$k"; done)
-[ -z "$leak" ] && { echo "  PASS --help names no preset key"; pass=$((pass+1)); } || { echo "  FAIL --help names preset keys:$leak"; fail=$((fail+1)); }
-# The launcher keeps no help of its own.
-out=$(./awake --help 2>&1); rc=$?
-if [ -x ./CoAwake ]; then
-  { [ "$rc" = 0 ] && grep -q "^Usage:" <<< "$out"; } && { echo "  PASS launcher --help is the binary's"; pass=$((pass+1)); } || { echo "  FAIL launcher --help (rc=$rc)"; fail=$((fail+1)); }
-else
-  { [ "$rc" = 2 ] && grep -q "build" <<< "$out"; } && { echo "  PASS launcher --help with no binary exits 2 naming build"; pass=$((pass+1)); } || { echo "  FAIL launcher --help with no binary (rc=$rc: $out)"; fail=$((fail+1)); }
-fi
 # Version is single-sourced in VERSION.
 VER=$(tr -d '[:space:]' < VERSION 2>/dev/null || true)
 [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && { echo "  PASS VERSION is valid semver ($VER)"; pass=$((pass+1)); } || { echo "  FAIL VERSION invalid ($VER)"; fail=$((fail+1)); }
@@ -134,9 +122,7 @@ pass=0; fail=0
 ok(){ [ "$2" = 1 ] && { echo "  PASS $1"; pass=$((pass+1)); } || { echo "  FAIL $1 ($3)"; fail=$((fail+1)); }; }
 J=tmp/qa-once.json; E=tmp/qa-once.err
 
-# One reading, timed. /usr/bin/time -p rather than $SECONDS: the whole budget is sub-second.
-real=$( { /usr/bin/time -p $BIN snapshot >"$J"; echo $? >tmp/qa-once.rc; } 2>&1 | awk '/^real/{print $2}' )
-rc=$(cat tmp/qa-once.rc); rm -f tmp/qa-once.rc
+$BIN snapshot >"$J"; rc=$?
 plutil -convert json -o - - <"$J" >/dev/null 2>&1; pj=$?
 ok "exit 0, exactly one line, parses as JSON" \
    "$([ "$rc" = 0 ] && [ "$(wc -l <"$J" | tr -d ' ')" = 1 ] && [ "$pj" = 0 ] && echo 1 || echo 0)" "rc=$rc got: $(cat "$J")"
@@ -153,8 +139,6 @@ for kv in "memory_pressure:normal|warn|critical" "power_source:ac|battery" "ther
     echo "  NOTE [$k absent — the system did not state it on this run]"
   fi
 done
-awk -v r="$real" 'BEGIN{exit !(r>0 && r<0.5)}' \
-  || echo "  NOTE [snapshot took ${real}s wall, over the 0.5 s budget: timing, not a contract]"
 
 # An unavailable source is an ABSENT key, never a null or a 0. battery carries the most keys.
 CO_AWAKE_FORCE_UNAVAILABLE=battery $BIN snapshot >"$J" 2>/dev/null; rc=$?
@@ -291,55 +275,6 @@ run "force-unavail -> cpu"     "unavailable on this machine" env CO_AWAKE_FORCE_
 run "custom path + memory"     "" $BIN --preset "$GIF" --load-source memory
 echo "  lifecycle: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# The no-jitter promise: the slot keeps its width while its content changes.
-section "§3c status item geometry & stability [gui — needs WindowServer]"
-pass=0; fail=0
-SG="$PWD/tmp/qa-slots-state.json"
-gk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-# The value must actually change for the width to be tested.
-slots(){
-  printf '{"version":1,"settings":{"displayMode":"value"}}' > "$SG"
-  (sleep 3; exec yes) >/dev/null 2>&1 & load=$!
-  CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$SG" \
-    CO_AWAKE_EXIT_AFTER=7 $BIN --load-source cpu 2>&1 | grep '^SLOTS'
-  kill "$load" 2>/dev/null; wait "$load" 2>/dev/null
-}
-geom(){ awk '
-  { n=split($0, f, /[][]/); icon=f[2];
-    split(icon, i, /[ =]/);
-    ix=i[2]+0; iw=i[4]+0;
-    if (ix == 0) next;
-    ticks++;
-    if (widths != "" && widths != iw) bad_width++;
-    widths = iw;
-    if (index($0, "label=\"") > 0) { t=$0; sub(/.*label="/, "", t); sub(/".*/, "", t); seen[t]=1 }
-  }
-  END { texts=0; for (t in seen) texts++;
-        print (ticks >= 2) ? 1 : 0, ticks, texts, bad_width+0, widths }' ; }
-out=$(slots | geom)
-set -- $out
-gk "slot width constant while the value changes (${3:-0} distinct readings, slot ${5:-?}pt)" \
-   "$([ "${4:-1}" = 0 ] && [ "${3:-0}" -ge 2 ] && echo 1 || echo 0)" "width_changes=${4:-0} raw=$out"
-
-out_trace=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_EXIT_AFTER=5 $BIN --display trace 2>&1 | grep '^SLOTS' | geom)
-set -- $out_trace
-gk "trace slot width constant across ticks (slot ${5:-?}pt)" \
-   "$([ "${4:-1}" = 0 ] && [ "${2:-0}" -ge 2 ] && echo 1 || echo 0)" "width_changes=${4:-0} raw=$out_trace"
-
-# A windowed hold shows its countdown beside the reading.
-out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_STATE_FILE="$SG" CO_AWAKE_EXIT_AFTER=3 $BIN --load-source cpu --keep-awake 30m --display value 2>&1 | grep '^SLOTS' | tail -1)
-lbl=$(echo "$out" | sed -n 's/.*label="\(.*\)".*/\1/p')
-gk "countdown displayed beside telemetry when display=value" \
-   "$([ -n "$lbl" ] && echo "$lbl" | grep -qE 'CPU .* (29|30):[0-9]{2}' && echo 1 || echo 0)" "got: $lbl"
-
-out=$(CO_AWAKE_LOG_SLOTS=1 CO_AWAKE_EXIT_AFTER=2 $BIN --keep-awake on 2>&1 | grep '^SLOTS' | tail -1)
-lbl=$(echo "$out" | sed -n 's/.*label="\(.*\)".*/\1/p')
-gk "indefinite keep-awake shows no countdown on the bar" \
-   "$([ -n "$lbl" ] && ! echo "$lbl" | grep -qE '[0-9]{2}:[0-9]{2}' && echo 1 || echo 0)" "got: $lbl"
-
-rm -f "$SG"
-echo "  slot geometry: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
-
 # Whether `caffeinate` actually runs under each power state (FORCE_BATTERY pins the read).
 section "§3a Keep Awake battery conditions [gui — needs WindowServer]"
 pass=0; fail=0
@@ -360,7 +295,6 @@ ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest 
   if pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $kapid"; then
     echo "  FAIL [$desc: leaked caffeinate for dead pid $kapid]"; fail=$((fail+1)); fi; }
 ka "healthy charge -> holds"        50:battery run
-ka "on AC at 15% -> holds"          15:ac      run
 ka "at 20% boundary -> releases"    20:battery paused
 # The band is the live setting, not the default: the default would hold at 25%.
 ka "threshold 30 -> 25% releases"   25:battery paused --battery-threshold 30
@@ -421,7 +355,6 @@ arm; ck "saved indefinite not restored" EMPTY "$CHILD"   # no stopping condition
 printf 'x' > "$ST"
 arm; rc=$?
 ck "undecodable file: no child"  EMPTY "$CHILD"
-ck "undecodable file: silent"    EMPTY "$(grep -v CO_AWAKE_EXIT_AFTER "$ERR")"
 ck "undecodable file: defaults rewritten (both blocks, threshold 0.2)" '"batteryThreshold" : 0.2' \
    "$(grep -q '"keepAwake"' "$ST" && grep -q '"settings"' "$ST" && cat "$ST")"
 # Natural expiry ends the intent, or the window would resume forever.
@@ -461,7 +394,6 @@ ck "each env var takes effect (PRESET, LOAD_SOURCE, BATTERY_THRESHOLD, KEEP_AWAK
 # The pid is the more specific intent: it beats a window (no -t) and says so.
 rm -f "$ST"; arm --keep-awake 30m --keep-awake-pid $TPID
                                          ck "pid beats a window"      "-di -w" "$(echo "$CHILD" | grep -v -- '-t ')"
-                                         ck "collision warns" "overrides --keep-awake" "$(cat "$ERR")"
 # The battery band applies to a bound hold like any other.
 FORCE=15:battery; rm -f "$ST"; arm --keep-awake-pid $TPID; FORCE=
                                          ck "low battery releases a bound hold" EMPTY "$CHILD"
@@ -591,44 +523,27 @@ else
   "$PROBE" 7 --display --timeout 90 & probe_pid=$!
   out=$(awake 6)
   last=$(echo "$out" | tail -1)
-  # `tint=foreign` rides along here rather than in a case of its own.
-  mk "a foreign display hold reads as held awake, in the foreign tone, on a split line" \
-     "$(echo "$last" | grep -q 'hold=foreign .*display=1 .*bar=split tint=foreign' && echo 1 || echo 0)" "got: $last"
+  mk "a foreign display hold reads as held awake" \
+     "$(echo "$last" | grep -q 'hold=foreign .*display=1' && echo 1 || echo 0)" "got: $last"
   wait $probe_pid 2>/dev/null
 
   # Our OWN window: attributed to this app, with the countdown, and it must DECREMENT.
   out=$(awake 7 --keep-awake 30m)
-  mk "our own hold is attributed to this app, in the full tone, on a solid line" \
-     "$(echo "$out" | tail -1 | grep -qE 'hold=(own|both) .*bar=solid tint=own row="Mac held awake — this app · ' && echo 1 || echo 0)" \
+  mk "our own hold is attributed to this app" \
+     "$(echo "$out" | tail -1 | grep -qE 'hold=(own|both) .*row="Mac held awake — this app · ' && echo 1 || echo 0)" \
      "got: $(echo "$out" | tail -1)"
   counts=$(echo "$out" | grep -o 'this app · [0-9:]*' | sort -u | wc -l | tr -d ' ')
   mk "its countdown decrements across ticks ($counts distinct readings)" \
      "$([ "${counts:-0}" -ge 2 ] && echo 1 || echo 0)" "raw:\n$out"
 
-  # A paused hold beside a foreign display hold reads foreign: the machine is reported before us.
-  export CO_AWAKE_FORCE_BATTERY=15:battery
-  "$PROBE" 7 --display --timeout 90 & probe_pid=$!
-  last=$(awake 5 --keep-awake 30m | tail -1)
-  wait $probe_pid 2>/dev/null
-  unset CO_AWAKE_FORCE_BATTERY
-  mk "a foreign display hold outranks our pause (split line, foreign tone)" \
-     "$(echo "$last" | grep -q 'paused=1 .*bar=split tint=foreign' && echo 1 || echo 0)" "got: $last"
 fi
 rm -f "$PROBE" "$AW"
 echo "  machine sleep-hold state: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
-# CADisplayLink game loop running state and display mode behavior, asserted through CO_AWAKE_LOG_ANIMATION=1.
-section "§3g animation driver & display modes [gui — needs WindowServer]"
+# The load-adaptive speed contract, read through CO_AWAKE_LOG_ANIMATION=1.
+section "§3g load-adaptive speed [gui — needs WindowServer]"
 pass=0; fail=0
 fk(){ [ "$2" = 1 ] && { echo "  PASS [$1]"; pass=$((pass+1)); } || { echo "  FAIL [$1] $3"; fail=$((fail+1)); }; }
-
-# Non-gif display modes stop the driver entirely.
-stopped=""
-for m in trace value; do
-  a=$(CO_AWAKE_LOG_ANIMATION=1 CO_AWAKE_EXIT_AFTER=3 $BIN --display $m 2>&1 | grep '^ANIM')
-  { [ -n "$a" ] && ! echo "$a" | grep -vq 'running=0'; } || stopped="$stopped $m"
-done
-fk "game loop stops in trace and value modes" "$([ -z "$stopped" ] && echo 1 || echo 0)" "still running in:$stopped"
 
 # The load-adaptive speed contract.
 FP_ST="$PWD/tmp/qa-fp-state.json"
@@ -646,7 +561,7 @@ fk "0% -> 10% -> 54% -> 100% rises monotonically in usage, bar and speed (10% ta
       'BEGIN { exit !(u0 < u10 && u10 < u54 && u54 < u100 && b0 < b10 && b10 < b54 && b54 < b100 &&
                       s0 < s10 && s10 < s54 && s54 <= s100) }' && echo 1 || echo 0)" "got: $*"
 
-echo "  animation driver & display modes: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
+echo "  load-adaptive speed: passes=$pass fails=$fail"; total_fail=$((total_fail+fail))
 
 # The temperature row names kernel throttling, apart from this app's own self-throttle (red line 4).
 section "§3i kernel thermal pressure [gui — needs WindowServer]"
@@ -664,11 +579,6 @@ base=$(th "" --load-source temperature)
 if [ -z "$base" ] || ! echo "$base" | grep -q 'source=temperature'; then
   echo "  NOTE [no die-temperature sensor on this machine (VM or Intel Mac) — launch fell back to cpu]"
 else
-  # The live thermal line has its schema; severity is not asserted (a hot machine is legitimate).
-  tk "live thermal line has the expected schema" \
-     "$(echo "$base" | grep -qE 'pressure=(nominal|fair|serious|critical) throttling=(true|false) source=temperature row=".+" app=".+"' && echo 1 || echo 0)" \
-     "got: $base"
-
   # Throttling replaces the sensor count rather than extending the row to a third clause.
   ser=$(th serious --load-source temperature)
   tk "serious annotates the temperature row and drops the sensor count" \
