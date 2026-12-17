@@ -35,6 +35,14 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [4.1.1] - 2026-12-17
+
+### Changed
+- A timed Keep Awake window ends at its deadline even while paused (low battery or thermal pressure). Previously, within one run, it stayed on (`Stop Keep Awake · paused`) until the pause cleared and then ended about a second later.
+
+### Fixed
+- `start` exits 1 when the process table cannot be read, instead of treating it as "nobody running" and possibly starting a second instance.
+
 ## [4.1.0] - 2026-12-17
 
 Forwarding removal. **Semver exception (Master ruling 2026-12-15):** this changes the Public API `start` reply and exit codes, which the rule above makes MAJOR; it ships as a MINOR by explicit decision. Later releases follow the rule.
