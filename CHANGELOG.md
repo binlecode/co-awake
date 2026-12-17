@@ -35,6 +35,11 @@ of the public API and may change in any release.
 
 ## [Unreleased]
 
+## [4.1.2] - 2026-12-17
+
+### Fixed
+- `status` no longer reports the previous instance's Keep Awake intent after a restart (an indefinite hold read `active:true` with no hold running). A launch writes the state file once it has resolved what it restored.
+
 ## [4.1.1] - 2026-12-17
 
 ### Changed
