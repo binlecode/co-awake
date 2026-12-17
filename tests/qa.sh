@@ -84,6 +84,9 @@ record_host_state() {
 host_state_before=$(record_host_state)
 section(){ printf '\n=== %s ===\n' "$1"; }
 skip(){ printf '\n=== %s ===\n  SKIPPED (%s)\n' "$1" "$2"; }
+# The caffeinate child bound to pid $1 (by its -w signature, never by name), or nothing. Matches only
+# real /usr/bin/caffeinate processes, the same rule as the ADLC.md §3 leak check.
+child_of(){ ps -axo command= | grep -E "^/usr/bin/caffeinate .*-w $1( |\$)" || true; }
 
 # --- §1 Build (warning-clean) — always: the gate AND the prerequisite for §2/§3/§4 ---------
 section "§1 build (warning-clean) [core]"
@@ -288,11 +291,11 @@ ka(){ desc="$1"; force="$2"; expect="$3"; shift 3  # expect: run | paused; rest 
   sleep 0.5
   got=paused
   # Match the child by its `-w <pid>` signature, never by name.
-  pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $kapid" && got=run
+  [ -n "$(child_of $kapid)" ] && got=run
   if [ "$got" = "$expect" ]; then echo "  PASS [$desc]"; pass=$((pass+1))
   else echo "  FAIL [$desc] force=$force expect=$expect got=$got"; fail=$((fail+1)); fi
   wait "$kapid" 2>/dev/null
-  if pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $kapid"; then
+  if [ -n "$(child_of $kapid)" ]; then
     echo "  FAIL [$desc: leaked caffeinate for dead pid $kapid]"; fail=$((fail+1)); fi; }
 ka "healthy charge -> holds"        50:battery run
 ka "at 20% boundary -> releases"    20:battery paused
@@ -319,7 +322,7 @@ ck(){ if [ "$2" = EMPTY ]; then [ -z "$3" ] && r=0 || r=1; else case "$3" in *"$
 # Launch, capture the caffeinate child bound to THIS app (by -w pid, never by name), wait for its exit.
 arm(){ CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY="${FORCE:-100:ac}" \
          CO_AWAKE_EXIT_AFTER=1.2 $BIN --no-update-check "$@" >/dev/null 2>"$ERR" & app=$!
-       sleep 0.5; CHILD=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true); wait $app; }
+       sleep 0.5; CHILD=$(child_of $app); wait $app; }
 
 rm -f "$ST"; arm --keep-awake 1h30m;  ck "1h30m arms -t 5400"     "-t 5400" "$CHILD"
 rm -f "$ST"; arm --keep-awake 99h;    ck "clamped to 24h"         "-t 86400" "$CHILD"
@@ -361,7 +364,7 @@ ck "undecodable file: defaults rewritten (both blocks, threshold 0.2)" '"battery
 rm -f "$ST"
 CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_EXIT_AFTER=7 $BIN --no-update-check \
   --keep-awake 3s >/dev/null 2>&1 & app=$!; sleep 4
-ck "window released itself" EMPTY "$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)"
+ck "window released itself" EMPTY "$(child_of $app)"
 wait $app; ck "expiry persisted enabled:false" '"enabled" : false' "$(cat "$ST")"
 
 # Condition-suspend keeps intent: no child on a low battery, deadline persisted, remainder resumes on AC.
@@ -378,7 +381,7 @@ rm -f "$ST"
 CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=15:battery CO_AWAKE_EXIT_AFTER=8 $BIN --no-update-check \
   --keep-awake 3s >/dev/null 2>&1 & app=$!; sleep 5
 alive=$(kill -0 $app 2>/dev/null && echo 1 || echo 0)
-child=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)
+child=$(child_of $app)
 ck "paused window ends at its deadline" '"enabled" : false' "$([ "$alive" = 1 ] && [ -z "$child" ] && cat "$ST")"
 wait $app
 # --keep-awake-pid: a hold ended by an event.
@@ -408,9 +411,9 @@ sleep 3 >/dev/null 2>&1 & TSHORT=$!
 CO_AWAKE_STATE_FILE="$ST" CO_AWAKE_FORCE_BATTERY=100:ac CO_AWAKE_LOG_AWAKE=1 CO_AWAKE_EXIT_AFTER=9 $BIN --no-update-check --keep-awake-pid $TSHORT >/dev/null 2>"$ERR" & app=$!
 sleep 2.5
 ck "holds while the target runs, naming it" "bound_pid=$TSHORT" \
-   "$(pgrep -fl caffeinate 2>/dev/null | grep -q -- "-w $app" && cat "$ERR")"
+   "$([ -n "$(child_of $app)" ] && cat "$ERR")"
 sleep 3
-held=$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)
+held=$(child_of $app)
 wait $app
 ck "target exit releases the hold and ends the intent" '"enabled" : false' \
    "$([ -z "$held" ] && grep -q 'bound_pid=0' "$ERR" && cat "$ST")"
@@ -419,7 +422,7 @@ ck "target exit releases the hold and ends the intent" '"enabled" : false' \
 mkdir -p tmp/qa-ro && chmod 500 tmp/qa-ro
 CO_AWAKE_STATE_FILE="$PWD/tmp/qa-ro/s.json" CO_AWAKE_EXIT_AFTER=2.0 $BIN \
   --no-update-check --keep-awake 5m >/dev/null 2>&1 & app=$!; sleep 0.8
-ck "read-only state dir still arms" "-t 300" "$(pgrep -fl caffeinate 2>/dev/null | grep -- "-w $app" || true)"
+ck "read-only state dir still arms" "-t 300" "$(child_of $app)"
 wait $app; ck "read-only state dir exits 0" 0 "$?"
 chmod 700 tmp/qa-ro; rm -rf tmp/qa-ro
 rm -f "$ST" "$ERR"
