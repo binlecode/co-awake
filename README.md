@@ -204,7 +204,7 @@ A per-user LaunchAgent supervising the compiled `build/CoAwake` Mach-O binary di
 ./scripts/uninstall-login-item.sh   # remove; leaves no residue
 ```
 
-The login item runs a bare `CoAwake start`; preset, display, source and battery threshold come back
+The login item runs a bare `build/CoAwake start`; preset, display, source and battery threshold come back
 from the saved state, and an unexpired timed Keep Awake window resumes. An indefinite Keep Awake is not
 re-armed at login. It appears under **System Settings → General → Login Items → "Allow in the
 Background"**. `Exit` from the menu quits it until the next login (no `KeepAlive`).

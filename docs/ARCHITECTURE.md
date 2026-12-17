@@ -785,7 +785,7 @@ State is persisted to `~/Library/Application Support/co-awake/state.json`:
 | Module / Boundary | Owns | Not its business |
 |---|---|---|
 | Launcher | Dispatch; for `start`, the `pgrep` singleton guard (refuse, no compile) or `compile_if_stale` + detach | Parsing or validating a setting — the binary owns every flag's meaning |
-| Binary | Its own resident check, for starts that bypass the launcher (the login item runs `CoAwake start` directly); parsing and launching | Writing `state.json` outside `persistState()` (§ 8.2) |
+| Binary | Its own resident check, for starts that bypass the launcher (the login item runs `build/CoAwake start` directly); parsing and launching | Writing `state.json` outside `persistState()` (§ 8.2) |
 
 **Interface.**
 
