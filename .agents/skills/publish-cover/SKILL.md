@@ -1,6 +1,6 @@
 ---
 name: publish-cover
-description: Publish or redeploy the marketing/design cover page (docs/media/cover.html) to Cloudflare Pages as <project>.pages.dev. Use when asked to publish, redeploy, or update the cover / landing / web page, or after cutting a release when the cover's version badge or embedded GIFs changed. Builds + audits the deploy bundle automatically; the deploy itself runs only after the Master confirms it in this session (ADLC.md §1). Every wrangler line needs `env -u CLOUDFLARE_API_TOKEN` (see §2).
+description: Publish or redeploy the marketing/design cover page (docs/media/cover.html) to Cloudflare Pages as <project>.pages.dev. Use when asked to publish, redeploy, or update the cover / landing / web page, or after cutting a release when the cover's version badge or embedded GIFs changed. Builds + audits the deploy bundle automatically; the deploy itself runs only after the Master confirms it in this session (AGENTS.md §1). Every wrangler line needs `env -u CLOUDFLARE_API_TOKEN` (see §2).
 ---
 
 # Publish the web cover
@@ -16,7 +16,7 @@ Live URL: `https://awake.binlecode.com` (custom domain on `co-awake.pages.dev`).
 
 - **Build + audit the bundle: automated** — run `scripts/build-cover-dist.sh` (below). Safe, deterministic.
 - **Deploy: only after the Master confirms it in this session** — a deploy publishes to the public
-  web, an outward action the Master decides (`ADLC.md` §1). Show the audit result and the version
+  web, an outward action the Master decides (`AGENTS.md` §1). Show the audit result and the version
   badge, ask, and wait; a confirmation covers one deploy. Once confirmed, stored OAuth creds (§2)
   deploy non-interactively.
 

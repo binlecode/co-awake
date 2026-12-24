@@ -229,7 +229,7 @@ Background"**. `Exit` from the menu quits it until the next login (no `KeepAlive
   `build/CoAwake` binary, and reloads the `com.binle.coawake` LaunchAgent.
 - **Release-first discipline (maintainers & agents):** Never copy files from a working checkout into
   `~/.local/share/co-awake` or compile out-of-tree into the install directory. Always cut and push the
-  release to GitHub first (`main` + its `vX.Y.Z` tag, per [`ADLC.md` § 5](ADLC.md#5-发布交付终态与失败恢复)),
+  release to GitHub first (`main` + its `vX.Y.Z` tag, per [`AGENTS.md` § 4](AGENTS.md#4-发版交付判定与本机常驻升级)),
   then upgrade `~/.local/share/co-awake` from GitHub via the command above or the in-app updater so the
   installed checkout stays a clean fast-forward clone of `origin/main`.
 
@@ -258,7 +258,7 @@ footprint -p "$PID"                                      # phys_footprint (true 
 
 There's no unit-test framework — the release gate is a single tiered QA harness, `tests/qa.sh`.
 What it can't reach — the menu clicks and the eyes-only checks — stays manual; which tier runs when,
-and the release cut, are [`ADLC.md`](ADLC.md) § 4–5. Run it from the repo root:
+and the release cut, are [`AGENTS.md`](AGENTS.md) § 3–4. Run it from the repo root:
 
 ```bash
 tests/qa.sh            # core + gui (local default)

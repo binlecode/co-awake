@@ -10,7 +10,7 @@
 
 This file is the as-built design: what the code is, why, and the reopen condition for each declined
 proposal. Doc kinds and their lifecycle follow `~/workspace_genai/co-labs/docs/ARCH-doc-taxonomy.md`: usage is
-`docs/RUNBOOK-user-manual.md`, open work `docs/ROADMAP.md`, the lifecycle `ADLC.md`, history
+`docs/RUNBOOK-user-manual.md`, open work `docs/ROADMAP.md`, local rules and lifecycle `AGENTS.md`, history
 `CHANGELOG.md`.
 
 ---
@@ -948,11 +948,11 @@ process startup, and `.agents/skills/publish-cover/scripts/build-cover-dist.sh` 
 `docs/media/cover.html` (`{{VERSION}}`) when building the Cloudflare Pages bundle — so neither
 `CoAwake.swift`, `README.md`, `docs/ARCHITECTURE.md`, nor `docs/media/cover.html` duplicates the version
 string. The release procedure, the delivered-state check and the local-upgrade
-verification are [`ADLC.md`](../ADLC.md) § 5; this section keeps the mechanism they rest on.
+verification are [`AGENTS.md`](../AGENTS.md) § 4; this section keeps the mechanism they rest on.
 
 **Five surfaces, two enforcers.** `tests/qa.sh` §2 checks the four in-repo surfaces (`VERSION`,
 `--help`, the `CHANGELOG.md` heading, the cover's `{{VERSION}}` template). It cannot check the tag, which
-does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push time ([`ADLC.md`](../ADLC.md) § 4).
+does not exist yet when it runs; `.githooks/pre-push` judges the fifth at push time ([`AGENTS.md`](../AGENTS.md) § 3).
 
 **Leaked keep-awake children are found by their `-w <pid>` signature, never by name**: the running
 instance holds one legitimately, so `pkill caffeinate` or a name count would be wrong in both
@@ -972,7 +972,7 @@ hand-started instance runs with an isolated `CO_AWAKE_STATE_FILE`.
 `/CoAwake` binary, so a resident instance (the login item) would answer every start §6 makes. §6
 therefore signals only the victim pid it read from its own `started` reply, and with an instance
 already resident it prints NOTE and runs nothing rather than stopping it; who may run it is
-`ADLC.md` § 1.
+`AGENTS.md` § 3.
 
 Don't record the cover's published state in docs — fetch it. A `curl` of the live badge settles it in one command; the flow, including the two
 checks that read as a failed deploy and aren't, is the `publish-cover` skill's.

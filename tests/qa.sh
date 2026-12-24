@@ -85,7 +85,7 @@ host_state_before=$(record_host_state)
 section(){ printf '\n=== %s ===\n' "$1"; }
 skip(){ printf '\n=== %s ===\n  SKIPPED (%s)\n' "$1" "$2"; }
 # The caffeinate child bound to pid $1 (by its -w signature, never by name), or nothing. Matches only
-# real /usr/bin/caffeinate processes, the same rule as the ADLC.md §3 leak check.
+# real /usr/bin/caffeinate processes, the same rule as the AGENTS.md §3 leak check.
 child_of(){ ps -axo command= | grep -E "^/usr/bin/caffeinate .*-w $1( |\$)" || true; }
 
 # --- §1 Build (warning-clean) — always: the gate AND the prerequisite for §2/§3/§4 ---------

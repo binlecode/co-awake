@@ -4,10 +4,10 @@
 #   core  (REQUIRED)     §1 build warning-clean · §2 CLI/version · §2a `snapshot` · §2b `status` · §2c `presets`.
 #                        No GUI — deterministic on any runner. Red = merge blocked. Deliberately thin: every
 #                        other behavioral check drives the real binary, which needs a status item, so
-#                        it lives in the gui tier (see ADLC.md § 3).
+#                        it lives in the gui tier (see AGENTS.md § 2–3).
 #   NOT in CI            the gui tier (needs a WindowServer session; hosted runners have none), §6
 #                        launcher/singleton (needs no resident instance). Run locally
-#                        when ADLC.md § 4 says (the launcher tier, --all, NOTEs and runs nothing when singleton=true).
+#                        when AGENTS.md § 3 says (the launcher tier, --all, NOTEs and runs nothing when singleton=true).
 name: CI
 
 # Auto-triggers are DISABLED to conserve the free-tier Actions quota: macOS runners bill at a 10x

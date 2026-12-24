@@ -9,7 +9,7 @@
 # nothing to installed copies (v1.19.1).
 #
 # Activate once per clone: git config core.hooksPath .githooks
-# Release push (ADLC.md § 5):
+# Release push (AGENTS.md § 4):
 #   git push --no-follow-tags --atomic origin <sha>:refs/heads/main refs/tags/vX.Y.Z:refs/tags/vX.Y.Z
 set -u
 export GIT_NO_REPLACE_OBJECTS=1   # judge the objects actually pushed, never a local replacement
