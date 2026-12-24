@@ -7,7 +7,7 @@
 **Master 拍板（只有这些停下来等人）：**
 
 - **单向门 PLAN**：仅当涉及单向门且有多种可行设计时立 `docs/PLAN-<topic>.md`，锁 SHA 后再写代码。单向门包括 CLI 动词/旗标/输出 Schema（`CHANGELOG.md` 顶部 Public API）、`state.json` Schema、5% 电量底线与释放语义、遥测无特权边界、对外发布面（cover 页与安装器协议）。完工同变更集将裁决吸收进 `docs/ARCHITECTURE.md`（现行态、原因与重开条件），`git rm` PLAN 并销 `docs/ROADMAP.md` 对应行。
-- **流程变更**：改 `AGENTS.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的门禁骨架（档位选择、计数判定、退出码、宿主态哨兵、§6 进程安全）。固定变更集按改前 `AGENTS.md` 经独立审校后由 Master 批；纯删减或收窄检查、审校或豁免（放宽豁免算删减，收窄豁免不算）在提交说明标 `removal-only`，由 Master 单独确认即可。
+- **流程变更**：改 `AGENTS.md`、`.githooks/`、`.github/workflows/ci.yml`，或 `tests/qa.sh` 的门禁骨架（档位选择、计数判定、退出码、宿主态哨兵、§6 进程安全）。固定变更集按改前 `AGENTS.md` 经独立审校后由 Master 批；纯删减或收窄检查、审校或门禁（放宽豁免算删减，收窄豁免不算）在提交说明标 `removal-only`，由 Master 单独确认即可。
 - **对外与破坏性动作**：`git push`、`publish-cover` 线上部署、本机 `install.sh --login` 常驻升级、第 2 轮审校后仍 `BLOCKED`。
 
 **工作方式：** 单人仓，小改可直接在 `main` 上做；并发会话或审校隔离时开旁置 worktree `../co-awake-wt-<slug>`，以 `git merge --ff-only` 线性落回 `main`。
